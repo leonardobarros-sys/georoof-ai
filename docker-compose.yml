@@ -1,0 +1,46 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: georoof-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-georoof}
+      POSTGRES_USER: ${POSTGRES_USER:-georoof}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_password}
+    volumes:
+      - georoof_db_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-georoof} -d ${POSTGRES_DB:-georoof}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: georoof-api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://georoof:change_this_password@db:5432/georoof}
+      STORAGE_DIR: ${STORAGE_DIR:-/app/storage}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    volumes:
+      - ./storage:/app/storage
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: georoof-web
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  georoof_db_data:
