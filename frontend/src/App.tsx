@@ -34,6 +34,7 @@ export default function App() {
   const [projectName, setProjectName] = useState('')
   const [municipality, setMunicipality] = useState('Santa Luzia')
   const [state, setState] = useState('MA')
+  const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
 
   const currentProject = projects.find(p => p.id === selectedProject)
   const totalSize = useMemo(() => images.reduce((sum, image) => sum + image.file_size_bytes, 0), [images])
@@ -62,6 +63,28 @@ export default function App() {
   useEffect(() => {
     loadImages(selectedProject).catch(e => setError(e.message))
   }, [selectedProject])
+
+  useEffect(() => {
+    let active = true
+
+    async function checkApi() {
+      try {
+        const response = await fetch(`${API}/health`, { cache: 'no-store' })
+        if (!response.ok) throw new Error('API indisponível')
+        const data = await response.json()
+        if (active) setApiStatus(data.status === 'ok' ? 'online' : 'offline')
+      } catch {
+        if (active) setApiStatus('offline')
+      }
+    }
+
+    checkApi()
+    const interval = window.setInterval(checkApi, 10000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
 
   async function createProject(e: React.FormEvent) {
     e.preventDefault()
@@ -116,7 +139,11 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div><span className="eyebrow">PLATAFORMA / INGESTÃO</span><h1>Central de imagens</h1></div>
-          <div className="top-actions"><span className="online"><i/> API conectada</span></div>
+          <div className="top-actions">
+            <span className={apiStatus === 'online' ? 'online' : apiStatus === 'offline' ? 'offline' : ''}>
+              <i/> {apiStatus === 'online' ? 'API conectada' : apiStatus === 'offline' ? 'API indisponível' : 'Verificando API'}
+            </span>
+          </div>
         </header>
 
         {error && <div className="notice error"><AlertCircle size={18}/>{error}</div>}
