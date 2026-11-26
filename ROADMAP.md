@@ -57,7 +57,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 | Etapa | Nome | Versão Alvo | Status |
 | :--- | :--- | :--- | :--- |
 | **MVP 0.1** | Ingestão de GeoTIFF, projetos e footprint no mapa | `0.1.0` | ✅ Concluída |
-| **Etapa D1** | Fundação técnica, migrações, CRUD completo e modularização | `0.1.5` | 🟡 Em andamento |
+| **Etapa D1** | Fundação técnica, migrações, CRUD completo e modularização | `0.1.5` | ✅ Concluída |
 | **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ⬜ Pendente |
 | **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ⬜ Pendente |
 | **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ⬜ Pendente |
@@ -80,31 +80,31 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 # PARTE 1 — ETAPAS DE DESENVOLVIMENTO
 
 ## Etapa D1 — Fundação Técnica, Migrações, CRUD Completo e Modularização (`v0.1.5`)
-**Status:** 🟡 Em andamento
+**Status:** ✅ Concluída
 **Objetivo:** Preparar a base arquitetural para evoluir o schema PostGIS com segurança, suportar arquivos grandes (>2 GB) e modularizar o frontend antes de adicionar os módulos de visualização e IA.
 
 ### Tarefas — Backend e Banco
-- [ ] Configurar **Alembic** em `backend/` (com suporte a GeoAlchemy2) e criar a migração inicial equivalente às tabelas `projects` e `images`, substituindo `Base.metadata.create_all()` em `backend/app/main.py`.
-- [ ] Alterar `ImageAsset.file_size_bytes` de `Integer` para `BigInteger` (suporte a ortomosaicos acima de 2 GB).
-- [ ] Substituir `datetime.utcnow` por timestamps *timezone-aware* (`datetime.now(timezone.utc)`) nos modelos.
-- [ ] Adicionar metadados extras no `ImageAsset` e `raster_service.py`: `dtype` (ex.: `uint8`, `uint16`), `nodata_value`, `is_cog` (boolean) e `resolution_meters_approx` (quando projetado em metros).
-- [ ] Aceitar `acquisition_date` (opcional) no `POST /api/images/upload` e permitir atualização via `PATCH /api/images/{image_id}`.
-- [ ] Implementar CRUD completo:
-  - [ ] `PATCH /api/projects/{project_id}` e `DELETE /api/projects/{project_id}` (removendo arquivos em `./storage` das imagens associadas).
-  - [ ] `DELETE /api/images/{image_id}` (removendo registro no banco e arquivo físico em `./storage`).
-- [ ] Usar `response_model=ImageOut` / `list[ImageOut]` explicitamente nas rotas de imagens para padronizar a documentação OpenAPI/Swagger.
-- [ ] Padronizar `.gitignore` (incluindo `samples/*.tif` ou arquivos raster locais grandes para evitar commits acidentais).
+- [x] Configurar **Alembic** em `backend/` (com suporte a GeoAlchemy2) e criar a migração inicial equivalente às tabelas `projects` e `images`, substituindo `Base.metadata.create_all()` em `backend/app/main.py`.
+- [x] Alterar `ImageAsset.file_size_bytes` de `Integer` para `BigInteger` (suporte a ortomosaicos acima de 2 GB).
+- [x] Substituir `datetime.utcnow` por timestamps *timezone-aware* (`datetime.now(timezone.utc)`) nos modelos.
+- [x] Adicionar metadados extras no `ImageAsset` e `raster_service.py`: `dtype` (ex.: `uint8`, `uint16`), `nodata_value`, `is_cog` (boolean) e `resolution_meters_approx` (quando projetado em metros).
+- [x] Aceitar `acquisition_date` (opcional) no `POST /api/images/upload` e permitir atualização via `PATCH /api/images/{image_id}`.
+- [x] Implementar CRUD completo:
+  - [x] `PATCH /api/projects/{project_id}` e `DELETE /api/projects/{project_id}` (removendo arquivos em `./storage` das imagens associadas).
+  - [x] `DELETE /api/images/{image_id}` (removendo registro no banco e arquivo físico em `./storage`).
+- [x] Usar `response_model=ImageOut` / `list[ImageOut]` explicitamente nas rotas de imagens para padronizar a documentação OpenAPI/Swagger.
+- [x] Padronizar `.gitignore` (incluindo `samples/*.tif` ou arquivos raster locais grandes para evitar commits acidentais).
 
 ### Tarefas — Frontend
-- [ ] Substituir a URL fixa `http://localhost:8000/api` por variável de ambiente `import.meta.env.VITE_API_URL` (com fallback para `http://localhost:8000/api`) e documentar no `.env.example`.
-- [ ] Modularizar `frontend/src/App.tsx` em estrutura limpa:
+- [x] Substituir a URL fixa `http://localhost:8000/api` por variável de ambiente `import.meta.env.VITE_API_URL` (com fallback para `http://localhost:8000/api`) e documentar no `.env.example`.
+- [x] Modularizar `frontend/src/App.tsx` em estrutura limpa:
   - `frontend/src/services/api.ts` (cliente HTTP tipado)
   - `frontend/src/components/Sidebar.tsx`
   - `frontend/src/components/ProjectSelector.tsx`
   - `frontend/src/components/MapView.tsx`
   - `frontend/src/components/ImageMetadataPanel.tsx`
   - `frontend/src/components/ImageLibraryTable.tsx`
-- [ ] Adicionar campo de **data da imagem (`acquisition_date`)** no fluxo de upload/edição e ações de **excluir projeto** e **excluir imagem** com confirmação.
+- [x] Adicionar campo de **data da imagem (`acquisition_date`)** no fluxo de upload/edição e ações de **excluir projeto** e **excluir imagem** com confirmação.
 
 ### Critérios de Conclusão (DoD)
 - Migrações Alembic aplicam do zero (`alembic upgrade head`) sem erros.
@@ -419,4 +419,5 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 
 | Data | Etapa | Resumo do Avanço | Arquivos Principais | Validação |
 | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-26 | **Etapa D1 (`v0.1.5`)** | Configuração do Alembic (`0001_initial_schema`) com suporte a GeoAlchemy2, migração de `file_size_bytes` para `BigInteger`, timestamps UTC timezone-aware, extração de `dtype`/`nodata_value`/`is_cog`/`resolution_meters_approx`, suporte a `acquisition_date` no upload/PATCH, CRUD completo (`PATCH`/`DELETE`) com limpeza física de arquivos em `./storage`, padronização do `.gitignore`/`.env.example` e modularização completa do frontend React/TypeScript (`services/api.ts` + `components/`). | `backend/alembic/`, `backend/app/models/models.py`, `backend/app/services/raster_service.py`, `backend/app/api/routes.py`, `frontend/src/services/api.ts`, `frontend/src/components/*`, `frontend/src/App.tsx` | `alembic upgrade head` validado do zero e sobre banco existente; `tsc -b && vite build` sem erros; teste E2E automatizado de CRUD completo e remoção de arquivos órfãos em `/app/storage`. |
 | 2026-11-26 | Baseline (`MVP 0.1.0`) + Roadmap | Análise completa do repositório existente (`backend`, `frontend`, `database`, `docker-compose.yml`, `README.md`) e criação do roadmap oficial dividido em etapas de desenvolvimento (`D1`–`D7`) e testes (`T1`–`T6`), com protocolo operacional para agentes. | `ROADMAP.md`, `AGENTS.md` | Revisão manual contra código atual e testes manuais de ingestão com GeoTIFF Sentinel-2 (Santa Luzia do Tide - MA) e drone 3 cm/px (Alcântara - MA). |

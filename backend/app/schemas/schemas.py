@@ -2,11 +2,20 @@ from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
+
 class ProjectCreate(BaseModel):
     name: str
     description: str | None = None
     municipality: str | None = None
     state: str | None = None
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    municipality: str | None = None
+    state: str | None = None
+
 
 class ProjectOut(BaseModel):
     id: UUID
@@ -16,6 +25,12 @@ class ProjectOut(BaseModel):
     state: str | None
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class ImageUpdate(BaseModel):
+    original_filename: str | None = None
+    acquisition_date: datetime | str | None = None
+
 
 class ImageOut(BaseModel):
     id: UUID
@@ -30,6 +45,10 @@ class ImageOut(BaseModel):
     resolution_x: float | None
     resolution_y: float | None
     resolution_unit: str
+    dtype: str | None = None
+    nodata_value: float | None = None
+    is_cog: bool = False
+    resolution_meters_approx: float | None = None
     acquisition_date: datetime | None
     created_at: datetime
     footprint_geojson: dict | None = None

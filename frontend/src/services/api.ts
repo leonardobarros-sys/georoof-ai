@@ -1,0 +1,145 @@
+import type {
+  Project,
+  ProjectPayload,
+  ProjectUpdatePayload,
+  ImageAsset,
+  ImageUpdatePayload,
+} from '../types'
+
+const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
+export const API_URL = rawApiUrl.replace(/\/$/, '')
+
+async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const data: unknown = await response.json()
+    if (data && typeof data === 'object' && 'detail' in data) {
+      const detail = (data as { detail: unknown }).detail
+      if (typeof detail === 'string') return detail
+    }
+  } catch {
+    // Ignore JSON parse failures and use fallback
+  }
+  return fallback
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+export function formatDateInputValue(isoString: string | null): string {
+  if (!isoString) return ''
+  return isoString.slice(0, 10)
+}
+
+export async function checkHealth(): Promise<boolean> {
+  const response = await fetch(`${API_URL}/health`, { cache: 'no-store' })
+  if (!response.ok) return false
+  const data = (await response.json()) as { status?: string }
+  return data.status === 'ok'
+}
+
+export async function fetchProjects(): Promise<Project[]> {
+  const response = await fetch(`${API_URL}/projects`)
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível carregar os projetos.'))
+  }
+  return (await response.json()) as Project[]
+}
+
+export async function createProject(payload: ProjectPayload): Promise<Project> {
+  const response = await fetch(`${API_URL}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao criar projeto.'))
+  }
+  return (await response.json()) as Project
+}
+
+export async function updateProject(
+  projectId: string,
+  payload: ProjectUpdatePayload
+): Promise<Project> {
+  const response = await fetch(`${API_URL}/projects/${projectId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao atualizar projeto.'))
+  }
+  return (await response.json()) as Project
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/projects/${projectId}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao excluir projeto.'))
+  }
+}
+
+export async function fetchImages(projectId?: string): Promise<ImageAsset[]> {
+  const url = projectId
+    ? `${API_URL}/images?project_id=${encodeURIComponent(projectId)}`
+    : `${API_URL}/images`
+  const response = await fetch(url)
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível carregar as imagens.'))
+  }
+  return (await response.json()) as ImageAsset[]
+}
+
+export async function uploadImage(
+  projectId: string,
+  file: File,
+  acquisitionDate?: string
+): Promise<ImageAsset> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('project_id', projectId)
+  if (acquisitionDate && acquisitionDate.trim()) {
+    form.append('acquisition_date', acquisitionDate.trim())
+  }
+  const response = await fetch(`${API_URL}/images/upload`, {
+    method: 'POST',
+    body: form,
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Falha no envio da imagem.'))
+  }
+  return (await response.json()) as ImageAsset
+}
+
+export async function updateImage(
+  imageId: string,
+  payload: ImageUpdatePayload
+): Promise<ImageAsset> {
+  const response = await fetch(`${API_URL}/images/${imageId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao atualizar metadados da imagem.'))
+  }
+  return (await response.json()) as ImageAsset
+}
+
+export async function deleteImage(imageId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/images/${imageId}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao excluir imagem.'))
+  }
+}
+
+export function getImageDownloadUrl(imageId: string): string {
+  return `${API_URL}/images/${imageId}/download`
+}

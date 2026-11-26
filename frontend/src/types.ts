@@ -1,3 +1,5 @@
+import type { GeoJsonObject } from 'geojson'
+
 export type Project = {
   id: string
   name: string
@@ -5,6 +7,20 @@ export type Project = {
   municipality?: string | null
   state?: string | null
   created_at: string
+}
+
+export type ProjectPayload = {
+  name: string
+  description?: string | null
+  municipality?: string | null
+  state?: string | null
+}
+
+export type ProjectUpdatePayload = Partial<ProjectPayload>
+
+export type FootprintPolygon = GeoJsonObject & {
+  type: 'Polygon'
+  coordinates: number[][][]
 }
 
 export type ImageAsset = {
@@ -20,10 +36,16 @@ export type ImageAsset = {
   resolution_x: number | null
   resolution_y: number | null
   resolution_unit: string
+  dtype: string | null
+  nodata_value: number | null
+  is_cog: boolean
+  resolution_meters_approx: number | null
   acquisition_date: string | null
   created_at: string
-  footprint_geojson: {
-    type: 'Polygon'
-    coordinates: number[][][]
-  } | null
+  footprint_geojson: FootprintPolygon | null
+}
+
+export type ImageUpdatePayload = {
+  original_filename?: string
+  acquisition_date?: string | null
 }

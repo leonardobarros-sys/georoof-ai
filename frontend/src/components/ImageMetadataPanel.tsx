@@ -1,0 +1,142 @@
+import { useEffect, useState } from 'react'
+import { Images, Trash2, Download, Save } from 'lucide-react'
+import type { ImageAsset } from '../types'
+import { formatBytes, formatDateInputValue, getImageDownloadUrl } from '../services/api'
+
+type ImageMetadataPanelProps = {
+  selectedImage: ImageAsset | null
+  onUpdateAcquisitionDate: (imageId: string, acquisitionDate: string | null) => Promise<void>
+  onDeleteImage: (image: ImageAsset) => Promise<void>
+}
+
+export function ImageMetadataPanel({
+  selectedImage,
+  onUpdateAcquisitionDate,
+  onDeleteImage,
+}: ImageMetadataPanelProps) {
+  const [dateInput, setDateInput] = useState('')
+  const [savingDate, setSavingDate] = useState(false)
+
+  useEffect(() => {
+    setDateInput(formatDateInputValue(selectedImage?.acquisition_date ?? null))
+  }, [selectedImage])
+
+  async function handleSaveDate(e: React.FormEvent) {
+    e.preventDefault()
+    if (!selectedImage) return
+    setSavingDate(true)
+    try {
+      await onUpdateAcquisitionDate(selectedImage.id, dateInput ? dateInput : null)
+    } finally {
+      setSavingDate(false)
+    }
+  }
+
+  return (
+    <div className="panel details-panel">
+      <div className="panel-heading">
+        <div>
+          <h2>Metadados da imagem</h2>
+          <p>Informações extraídas automaticamente</p>
+        </div>
+        {selectedImage && (
+          <span className={`tag ${selectedImage.is_cog ? 'cog-yes' : 'cog-no'}`}>
+            {selectedImage.is_cog ? 'COG Otimizado' : 'GeoTIFF Padrão'}
+          </span>
+        )}
+      </div>
+
+      {selectedImage ? (
+        <div className="metadata">
+          <div className="file-name">
+            <div className="file-icon">
+              <Images size={20} />
+            </div>
+            <div>
+              <strong>{selectedImage.original_filename}</strong>
+              <small>{formatBytes(selectedImage.file_size_bytes)}</small>
+            </div>
+          </div>
+
+          <div className="meta-row">
+            <span>Dimensões</span>
+            <strong>
+              {selectedImage.width.toLocaleString()} × {selectedImage.height.toLocaleString()} px
+            </strong>
+          </div>
+          <div className="meta-row">
+            <span>Bandas / Tipo (dtype)</span>
+            <strong>
+              {selectedImage.band_count} ({selectedImage.dtype ?? 'N/D'})
+            </strong>
+          </div>
+          <div className="meta-row">
+            <span>Sistema de referência</span>
+            <strong>{selectedImage.crs}</strong>
+          </div>
+          <div className="meta-row">
+            <span>Resolução X / Y</span>
+            <strong>
+              {selectedImage.resolution_x?.toFixed(5)} × {selectedImage.resolution_y?.toFixed(5)}{' '}
+              {selectedImage.resolution_unit}
+            </strong>
+          </div>
+          {selectedImage.resolution_meters_approx !== null && (
+            <div className="meta-row">
+              <span>Resolução métrica aprox.</span>
+              <strong>{selectedImage.resolution_meters_approx.toFixed(4)} m/px</strong>
+            </div>
+          )}
+          <div className="meta-row">
+            <span>Valor NoData</span>
+            <strong>
+              {selectedImage.nodata_value !== null ? selectedImage.nodata_value : 'Não definido'}
+            </strong>
+          </div>
+
+          <form className="meta-date-form" onSubmit={handleSaveDate}>
+            <label htmlFor="meta-acquisition-date">Data de aquisição da imagem</label>
+            <div className="meta-date-controls">
+              <input
+                id="meta-acquisition-date"
+                type="date"
+                value={dateInput}
+                onChange={e => setDateInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="secondary-btn small-btn"
+                disabled={savingDate}
+                title="Salvar data de aquisição"
+              >
+                <Save size={14} /> {savingDate ? 'Salvando...' : 'Salvar'}
+              </button>
+            </div>
+          </form>
+
+          <div className="meta-row">
+            <span>Importada em</span>
+            <strong>{new Date(selectedImage.created_at).toLocaleString('pt-BR')}</strong>
+          </div>
+
+          <div className="metadata-actions">
+            <a className="download-link" href={getImageDownloadUrl(selectedImage.id)}>
+              <Download size={14} /> Baixar arquivo original
+            </a>
+            <button
+              type="button"
+              className="danger-btn small-btn"
+              onClick={() => void onDeleteImage(selectedImage)}
+            >
+              <Trash2 size={14} /> Excluir imagem
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="empty-state">
+          Selecione um projeto e importe uma imagem para consultar seus metadados.
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,14 +1,16 @@
+from pathlib import Path
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.db.session import Base, engine
-from app.models import models  # registra os modelos no metadata
+from app.models import models  # noqa: F401 - registra os modelos no metadata
 from app.api.routes import router
 
 app = FastAPI(
     title="GeoRoof AI API",
     description="API de ingestão e gestão de imagens geoespaciais do GeoRoof AI.",
-    version="0.1.0",
+    version="0.1.5",
 )
 
 app.add_middleware(
@@ -19,12 +21,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+def run_migrations() -> None:
+    alembic_ini = Path(__file__).resolve().parents[1] / "alembic.ini"
+    if alembic_ini.exists():
+        alembic_cfg = Config(str(alembic_ini))
+        alembic_cfg.set_main_option("script_location", str(alembic_ini.parent / "alembic"))
+        command.upgrade(alembic_cfg, "head")
+
+
 @app.on_event("startup")
 def startup():
-    Base.metadata.create_all(bind=engine)
+    run_migrations()
+
 
 app.include_router(router)
 
+
 @app.get("/")
 def root():
-    return {"name": "GeoRoof AI", "version": "0.1.0", "docs": "/docs"}
+    return {"name": "GeoRoof AI", "version": "0.1.5", "docs": "/docs"}

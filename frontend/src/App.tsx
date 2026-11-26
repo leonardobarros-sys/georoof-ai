@@ -1,26 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MapContainer, TileLayer, GeoJSON, useMap } from 'react-leaflet'
-import L from 'leaflet'
-import { Upload, Plus, Satellite, MapPinned, Images, RefreshCw, CheckCircle2, AlertCircle, Layers3 } from 'lucide-react'
-import type { Project, ImageAsset } from './types'
-
-const API = 'http://localhost:8000/api'
-
-function FitBounds({ image }: { image: ImageAsset | null }) {
-  const map = useMap()
-  useEffect(() => {
-    if (!image?.footprint_geojson) return
-    const layer = L.geoJSON(image.footprint_geojson as any)
-    const bounds = layer.getBounds()
-    if (bounds.isValid()) map.fitBounds(bounds.pad(0.2))
-  }, [image, map])
-  return null
-}
-
-function formatBytes(bytes: number) {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-}
+import { MapPinned, Images, CheckCircle2, AlertCircle, Layers3 } from 'lucide-react'
+import type { Project, ProjectPayload, ProjectUpdatePayload, ImageAsset } from './types'
+import {
+  checkHealth,
+  fetchProjects,
+  createProject,
+  updateProject,
+  deleteProject,
+  fetchImages,
+  uploadImage,
+  updateImage,
+  deleteImage,
+  formatBytes,
+} from './services/api'
+import { Sidebar } from './components/Sidebar'
+import { ProjectSelector } from './components/ProjectSelector'
+import { MapView } from './components/MapView'
+import { ImageMetadataPanel } from './components/ImageMetadataPanel'
+import { ImageLibraryTable } from './components/ImageLibraryTable'
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([])
@@ -30,192 +27,259 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [showProjectForm, setShowProjectForm] = useState(false)
-  const [projectName, setProjectName] = useState('')
-  const [municipality, setMunicipality] = useState('Santa Luzia')
-  const [state, setState] = useState('MA')
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
 
   const currentProject = projects.find(p => p.id === selectedProject)
-  const totalSize = useMemo(() => images.reduce((sum, image) => sum + image.file_size_bytes, 0), [images])
+  const totalSize = useMemo(
+    () => images.reduce((sum, image) => sum + image.file_size_bytes, 0),
+    [images]
+  )
 
-  async function loadProjects() {
-    const response = await fetch(`${API}/projects`)
-    if (!response.ok) throw new Error('Não foi possível carregar os projetos.')
-    const data: Project[] = await response.json()
+  async function loadProjectsList(preferredId?: string) {
+    const data = await fetchProjects()
     setProjects(data)
-    if (!selectedProject && data.length) setSelectedProject(data[0].id)
+    if (preferredId) {
+      setSelectedProject(preferredId)
+    } else if (!selectedProject && data.length) {
+      setSelectedProject(data[0].id)
+    } else if (selectedProject && !data.some(p => p.id === selectedProject)) {
+      setSelectedProject(data[0]?.id ?? '')
+    }
   }
 
-  async function loadImages(projectId = selectedProject) {
-    if (!projectId) { setImages([]); setSelectedImage(null); return }
-    const response = await fetch(`${API}/images?project_id=${projectId}`)
-    if (!response.ok) throw new Error('Não foi possível carregar as imagens.')
-    const data: ImageAsset[] = await response.json()
+  async function loadImagesList(projectId = selectedProject, keepImageId?: string) {
+    if (!projectId) {
+      setImages([])
+      setSelectedImage(null)
+      return
+    }
+    const data = await fetchImages(projectId)
     setImages(data)
-    setSelectedImage(data[0] ?? null)
+    if (keepImageId) {
+      const found = data.find(item => item.id === keepImageId)
+      setSelectedImage(found ?? data[0] ?? null)
+    } else {
+      setSelectedImage(data[0] ?? null)
+    }
   }
 
   useEffect(() => {
-    loadProjects().catch(e => setError(e.message))
+    loadProjectsList().catch((e: unknown) =>
+      setError(e instanceof Error ? e.message : 'Erro ao carregar projetos.')
+    )
   }, [])
 
   useEffect(() => {
-    loadImages(selectedProject).catch(e => setError(e.message))
+    loadImagesList(selectedProject).catch((e: unknown) =>
+      setError(e instanceof Error ? e.message : 'Erro ao carregar imagens.')
+    )
   }, [selectedProject])
 
   useEffect(() => {
     let active = true
 
-    async function checkApi() {
+    async function pollApi() {
       try {
-        const response = await fetch(`${API}/health`, { cache: 'no-store' })
-        if (!response.ok) throw new Error('API indisponível')
-        const data = await response.json()
-        if (active) setApiStatus(data.status === 'ok' ? 'online' : 'offline')
+        const ok = await checkHealth()
+        if (active) setApiStatus(ok ? 'online' : 'offline')
       } catch {
         if (active) setApiStatus('offline')
       }
     }
 
-    checkApi()
-    const interval = window.setInterval(checkApi, 10000)
+    void pollApi()
+    const interval = window.setInterval(pollApi, 10000)
     return () => {
       active = false
       window.clearInterval(interval)
     }
   }, [])
 
-  async function createProject(e: React.FormEvent) {
-    e.preventDefault()
-    setError(''); setMessage('')
+  async function handleCreateProject(payload: ProjectPayload) {
+    setError('')
+    setMessage('')
     try {
-      const response = await fetch(`${API}/projects`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: projectName, municipality, state })
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.detail || 'Erro ao criar projeto.')
-      await loadProjects()
-      setSelectedProject(data.id)
-      setProjectName('')
-      setShowProjectForm(false)
+      const created = await createProject(payload)
+      await loadProjectsList(created.id)
       setMessage('Projeto criado com sucesso.')
-    } catch (e: any) { setError(e.message) }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao criar projeto.')
+    }
   }
 
-  async function uploadFile(file?: File) {
-    if (!file || !selectedProject) return
-    setLoading(true); setError(''); setMessage('')
+  async function handleUpdateProject(projectId: string, payload: ProjectUpdatePayload) {
+    setError('')
+    setMessage('')
     try {
-      const form = new FormData()
-      form.append('file', file)
-      form.append('project_id', selectedProject)
-      const response = await fetch(`${API}/images/upload`, { method: 'POST', body: form })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.detail || 'Falha no envio da imagem.')
-      await loadImages(selectedProject)
+      const updated = await updateProject(projectId, payload)
+      await loadProjectsList(updated.id)
+      setMessage('Projeto atualizado com sucesso.')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao atualizar projeto.')
+    }
+  }
+
+  async function handleDeleteProject(projectId: string) {
+    setError('')
+    setMessage('')
+    try {
+      await deleteProject(projectId)
+      const remaining = projects.filter(p => p.id !== projectId)
+      setProjects(remaining)
+      const nextId = remaining[0]?.id ?? ''
+      setSelectedProject(nextId)
+      if (!nextId) {
+        setImages([])
+        setSelectedImage(null)
+      }
+      setMessage('Projeto e arquivos associados excluídos com sucesso.')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao excluir projeto.')
+    }
+  }
+
+  async function handleUploadFile(file: File, acquisitionDate?: string) {
+    if (!selectedProject) return
+    setLoading(true)
+    setError('')
+    setMessage('')
+    try {
+      const created = await uploadImage(selectedProject, file, acquisitionDate)
+      await loadImagesList(selectedProject, created.id)
       setMessage(`Imagem ${file.name} importada e validada com sucesso.`)
-    } catch (e: any) { setError(e.message) }
-    finally { setLoading(false) }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Falha no envio da imagem.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleUpdateAcquisitionDate(imageId: string, acquisitionDate: string | null) {
+    setError('')
+    setMessage('')
+    try {
+      const updated = await updateImage(imageId, { acquisition_date: acquisitionDate })
+      setImages(prev => prev.map(img => (img.id === updated.id ? updated : img)))
+      setSelectedImage(updated)
+      setMessage('Data de aquisição atualizada com sucesso.')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao atualizar data da imagem.')
+    }
+  }
+
+  async function handleDeleteImage(image: ImageAsset) {
+    const confirmed = window.confirm(
+      `Tem certeza que deseja excluir a imagem "${image.original_filename}" do banco e do armazenamento?`
+    )
+    if (!confirmed) return
+    setError('')
+    setMessage('')
+    try {
+      await deleteImage(image.id)
+      await loadImagesList(selectedProject)
+      setMessage(`Imagem "${image.original_filename}" excluída com sucesso.`)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao excluir imagem.')
+    }
   }
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-icon"><Satellite size={23} /></div>
-          <div><strong>GeoRoof <span>AI</span></strong><small>INTELIGÊNCIA GEOESPACIAL</small></div>
-        </div>
-        <div className="nav-label">WORKSPACE</div>
-        <div className="nav-item active"><Layers3 size={18}/> Imagens e projetos</div>
-        <div className="sidebar-bottom">
-          <div className="status-dot" /> <span>Ambiente de desenvolvimento</span>
-          <small>Versão 0.1.0</small>
-        </div>
-      </aside>
+      <Sidebar />
 
       <main className="main">
         <header className="topbar">
-          <div><span className="eyebrow">PLATAFORMA / INGESTÃO</span><h1>Central de imagens</h1></div>
+          <div>
+            <span className="eyebrow">PLATAFORMA / INGESTÃO</span>
+            <h1>Central de imagens</h1>
+          </div>
           <div className="top-actions">
-            <span className={apiStatus === 'online' ? 'online' : apiStatus === 'offline' ? 'offline' : ''}>
-              <i/> {apiStatus === 'online' ? 'API conectada' : apiStatus === 'offline' ? 'API indisponível' : 'Verificando API'}
+            <span
+              className={
+                apiStatus === 'online' ? 'online' : apiStatus === 'offline' ? 'offline' : ''
+              }
+            >
+              <i />{' '}
+              {apiStatus === 'online'
+                ? 'API conectada'
+                : apiStatus === 'offline'
+                  ? 'API indisponível'
+                  : 'Verificando API'}
             </span>
           </div>
         </header>
 
-        {error && <div className="notice error"><AlertCircle size={18}/>{error}</div>}
-        {message && <div className="notice success"><CheckCircle2 size={18}/>{message}</div>}
-
-        <section className="toolbar">
-          <div className="project-select">
-            <label>PROJETO TERRITORIAL</label>
-            <select value={selectedProject} onChange={e => setSelectedProject(e.target.value)}>
-              <option value="">Selecione um projeto</option>
-              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+        {error && (
+          <div className="notice error">
+            <AlertCircle size={18} />
+            {error}
           </div>
-          <button className="secondary-btn" onClick={() => setShowProjectForm(v => !v)}><Plus size={17}/> Novo projeto</button>
-          <label className={`primary-btn ${!selectedProject || loading ? 'disabled' : ''}`}>
-            {loading ? <RefreshCw className="spin" size={17}/> : <Upload size={17}/>}
-            {loading ? 'Processando...' : 'Importar GeoTIFF'}
-            <input type="file" accept=".tif,.tiff,image/tiff" disabled={!selectedProject || loading}
-              onChange={e => { uploadFile(e.target.files?.[0]); e.currentTarget.value = '' }} hidden />
-          </label>
-        </section>
+        )}
+        {message && (
+          <div className="notice success">
+            <CheckCircle2 size={18} />
+            {message}
+          </div>
+        )}
 
-        {showProjectForm && <form className="project-form" onSubmit={createProject}>
-          <div><label>Nome do projeto</label><input required value={projectName} onChange={e => setProjectName(e.target.value)} placeholder="Ex.: Bairro Centro — piloto"/></div>
-          <div><label>Município</label><input value={municipality} onChange={e => setMunicipality(e.target.value)}/></div>
-          <div><label>UF</label><input maxLength={2} value={state} onChange={e => setState(e.target.value.toUpperCase())}/></div>
-          <button className="primary-btn" type="submit">Salvar projeto</button>
-        </form>}
+        <ProjectSelector
+          projects={projects}
+          selectedProject={selectedProject}
+          loading={loading}
+          onSelectProject={setSelectedProject}
+          onCreateProject={handleCreateProject}
+          onUpdateProject={handleUpdateProject}
+          onDeleteProject={handleDeleteProject}
+          onUploadFile={handleUploadFile}
+        />
 
         <section className="stats">
-          <div className="stat-card"><div className="stat-icon blue"><Images size={19}/></div><div><small>IMAGENS IMPORTADAS</small><strong>{images.length}</strong></div></div>
-          <div className="stat-card"><div className="stat-icon purple"><MapPinned size={19}/></div><div><small>PROJETO ATIVO</small><strong className="stat-project">{currentProject?.name ?? 'Nenhum'}</strong></div></div>
-          <div className="stat-card"><div className="stat-icon green"><Layers3 size={19}/></div><div><small>ARMAZENAMENTO NO PROJETO</small><strong>{formatBytes(totalSize)}</strong></div></div>
+          <div className="stat-card">
+            <div className="stat-icon blue">
+              <Images size={19} />
+            </div>
+            <div>
+              <small>IMAGENS IMPORTADAS</small>
+              <strong>{images.length}</strong>
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon purple">
+              <MapPinned size={19} />
+            </div>
+            <div>
+              <small>PROJETO ATIVO</small>
+              <strong className="stat-project">{currentProject?.name ?? 'Nenhum'}</strong>
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-icon green">
+              <Layers3 size={19} />
+            </div>
+            <div>
+              <small>ARMAZENAMENTO NO PROJETO</small>
+              <strong>{formatBytes(totalSize)}</strong>
+            </div>
+          </div>
         </section>
 
         <section className="content-grid">
-          <div className="panel map-panel">
-            <div className="panel-heading"><div><h2>Visualização geográfica</h2><p>Extensão espacial da imagem selecionada</p></div><span className="tag">EPSG:4326</span></div>
-            <div className="map-wrap">
-              <MapContainer center={[-3.9, -45.7]} zoom={12} scrollWheelZoom className="map">
-                <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"/>
-                {selectedImage?.footprint_geojson && <GeoJSON key={selectedImage.id} data={selectedImage.footprint_geojson as any} style={{ color: '#16a36a', weight: 2, fillColor: '#22c783', fillOpacity: 0.18 }}/>}
-                <FitBounds image={selectedImage}/>
-              </MapContainer>
-              {!selectedImage && <div className="map-empty"><MapPinned size={30}/><strong>Nenhuma imagem selecionada</strong><span>Importe um GeoTIFF para visualizar sua extensão.</span></div>}
-            </div>
-          </div>
-
-          <div className="panel details-panel">
-            <div className="panel-heading"><div><h2>Metadados da imagem</h2><p>Informações extraídas automaticamente</p></div></div>
-            {selectedImage ? <div className="metadata">
-              <div className="file-name"><div className="file-icon"><Images size={20}/></div><div><strong>{selectedImage.original_filename}</strong><small>{formatBytes(selectedImage.file_size_bytes)}</small></div></div>
-              <div className="meta-row"><span>Dimensões</span><strong>{selectedImage.width.toLocaleString()} × {selectedImage.height.toLocaleString()} px</strong></div>
-              <div className="meta-row"><span>Bandas</span><strong>{selectedImage.band_count}</strong></div>
-              <div className="meta-row"><span>Sistema de referência</span><strong>{selectedImage.crs}</strong></div>
-              <div className="meta-row"><span>Resolução X</span><strong>{selectedImage.resolution_x?.toFixed(5)} {selectedImage.resolution_unit}</strong></div>
-              <div className="meta-row"><span>Resolução Y</span><strong>{selectedImage.resolution_y?.toFixed(5)} {selectedImage.resolution_unit}</strong></div>
-              <div className="meta-row"><span>Importada em</span><strong>{new Date(selectedImage.created_at).toLocaleString('pt-BR')}</strong></div>
-              <a className="download-link" href={`${API}/images/${selectedImage.id}/download`}>Baixar arquivo original</a>
-            </div> : <div className="empty-state">Selecione um projeto e importe uma imagem para consultar seus metadados.</div>}
-          </div>
+          <MapView selectedImage={selectedImage} />
+          <ImageMetadataPanel
+            selectedImage={selectedImage}
+            onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
+            onDeleteImage={handleDeleteImage}
+          />
         </section>
 
-        <section className="panel table-panel">
-          <div className="panel-heading"><div><h2>Biblioteca de imagens</h2><p>{images.length} arquivo(s) associado(s) ao projeto selecionado</p></div></div>
-          {images.length ? <div className="table-scroll"><table><thead><tr><th>ARQUIVO</th><th>DIMENSÕES</th><th>CRS</th><th>RESOLUÇÃO</th><th>TAMANHO</th><th>STATUS</th></tr></thead>
-            <tbody>{images.map(img => <tr key={img.id} onClick={() => setSelectedImage(img)} className={selectedImage?.id === img.id ? 'selected-row' : ''}>
-              <td><strong>{img.original_filename}</strong><small>{img.id.slice(0, 8)}</small></td>
-              <td>{img.width} × {img.height}</td><td>{img.crs}</td><td>{img.resolution_x?.toFixed(4)} × {img.resolution_y?.toFixed(4)} {img.resolution_unit}</td><td>{formatBytes(img.file_size_bytes)}</td><td><span className="validated"><i/> Validada</span></td>
-            </tr>)}</tbody></table></div> : <div className="empty-state">Nenhuma imagem importada neste projeto.</div>}
-        </section>
-        <footer>GeoRoof AI · MVP 0.1.0 · Dados geoespaciais com rastreabilidade</footer>
+        <ImageLibraryTable
+          images={images}
+          selectedImage={selectedImage}
+          onSelectImage={setSelectedImage}
+          onDeleteImage={handleDeleteImage}
+        />
+
+        <footer>GeoRoof AI · v0.1.5 · Dados geoespaciais com rastreabilidade</footer>
       </main>
     </div>
   )

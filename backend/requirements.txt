@@ -1,6 +1,7 @@
 fastapi==0.115.12
 uvicorn[standard]==0.34.0
 SQLAlchemy==2.0.38
+alembic==1.14.1
 psycopg2-binary==2.9.10
 GeoAlchemy2==0.17.1
 rasterio==1.4.3
