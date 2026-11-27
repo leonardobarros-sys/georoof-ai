@@ -153,10 +153,10 @@ export function getImageDownloadUrl(imageId: string): string {
   return `${API_URL}/images/${imageId}/download`
 }
 
-export function getImagePreviewUrl(imageId: string): string {
-  return `${API_URL}/images/${imageId}/preview.png`
+export function getImagePreviewUrl(imageId: string, trimCollar = true): string {
+  return `${API_URL}/images/${imageId}/preview.png?trim_collar=${trimCollar ? 'true' : 'false'}`
 }
 
-export function getImageTileUrlTemplate(imageId: string): string {
-  return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png`
+export function getImageTileUrlTemplate(imageId: string, trimCollar = true): string {
+  return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png?trim_collar=${trimCollar ? 'true' : 'false'}`
 }

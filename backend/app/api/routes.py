@@ -310,13 +310,18 @@ def download_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/images/{image_id}/preview.png")
-def get_image_preview(image_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+def get_image_preview(
+    image_id: uuid.UUID,
+    request: Request,
+    trim_collar: bool = True,
+    db: Session = Depends(get_db),
+):
     item, path = _get_existing_image_and_path(image_id, db)
-    etag = make_etag(str(item.id), path, "preview-512")
+    etag = make_etag(str(item.id), path, f"preview-512-{int(trim_collar)}")
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL})
 
-    png_bytes = get_or_create_preview_png(str(item.id), path, max_size=512)
+    png_bytes = get_or_create_preview_png(str(item.id), path, max_size=512, trim_collar=trim_collar)
     return Response(
         content=png_bytes,
         media_type="image/png",
@@ -338,14 +343,15 @@ def get_image_tile(
     x: int,
     y: int,
     request: Request,
+    trim_collar: bool = True,
     db: Session = Depends(get_db),
 ):
     item, path = _get_existing_image_and_path(image_id, db)
-    etag = make_etag(str(item.id), path, f"tile-{z}-{x}-{y}")
+    etag = make_etag(str(item.id), path, f"tile-{z}-{x}-{y}-{int(trim_collar)}")
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL})
 
-    tile_bytes = render_xyz_tile(str(item.id), path, z=z, x=x, y=y)
+    tile_bytes = render_xyz_tile(str(item.id), path, z=z, x=x, y=y, trim_collar=trim_collar)
     if tile_bytes is None:
         return Response(
             status_code=204,

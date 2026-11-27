@@ -6,9 +6,9 @@ import threading
 from pathlib import Path
 import mercantile
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 import rasterio
-from rasterio.enums import ColorInterp, Resampling
+from rasterio.enums import ColorInterp, MaskFlags, Resampling
 from rasterio.transform import from_bounds
 from rasterio.vrt import WarpedVRT
 from rasterio.warp import calculate_default_transform, transform_bounds
@@ -17,10 +17,15 @@ from app.core.config import settings
 WEB_MERCATOR_CRS = "EPSG:3857"
 WEB_MERCATOR_RES_Z0 = 156543.03392804097
 TILE_SIZE = 256
+COLLAR_MASK_MAX_DIM = 2048
+WHITE_COLLAR_THRESHOLD = 240
+BLACK_COLLAR_THRESHOLD = 14
+TRIM_VERSION = "v3"
 
 _locks_guard = threading.Lock()
 _image_locks: dict[str, threading.Lock] = {}
 _bounds_cache: dict[str, tuple[float, float, float, float, float, tuple[int, ...]]] = {}
+_collar_cache: dict[str, tuple[Path | None, str]] = {}
 
 
 def _get_lock(image_id: str) -> threading.Lock:
@@ -42,8 +47,13 @@ def get_visual_cog_path(image_id: str) -> Path:
     return get_derived_dir(image_id) / "visual_cog.tif"
 
 
-def get_preview_path(image_id: str) -> Path:
-    return get_derived_dir(image_id) / "preview.png"
+def get_collar_mask_path(image_id: str) -> Path:
+    return get_derived_dir(image_id) / "collar_mask.tif"
+
+
+def get_preview_path(image_id: str, trim_collar: bool = True) -> Path:
+    suffix = "trimmed" if trim_collar else "raw"
+    return get_derived_dir(image_id) / f"preview_{suffix}_{TRIM_VERSION}.png"
 
 
 def _select_rgb_bands(src: rasterio.DatasetReader) -> tuple[list[int], int | None]:
@@ -196,11 +206,200 @@ def ensure_visual_raster(image_id: str, source_path: Path) -> Path:
             subprocess.run(cmd, check=True, capture_output=True, text=True)
             tmp_output.replace(derived_cog)
             _bounds_cache.pop(image_id, None)
+            _collar_cache.pop(image_id, None)
             return derived_cog
         except Exception:
             tmp_output.unlink(missing_ok=True)
-            # Fallback to original source if GDAL COG conversion fails for an unusual raster
             return source_path
+
+
+def _detect_collar_color(rgb: np.ndarray) -> str:
+    """Detect uniform near-white or near-black exterior collar along image perimeter."""
+    _, h, w = rgb.shape
+    if h < 8 or w < 8:
+        return "none"
+
+    corners = np.stack([rgb[:, 0, 0], rgb[:, 0, -1], rgb[:, -1, 0], rgb[:, -1, -1]], axis=1)
+    top = rgb[:, 0, :]
+    bottom = rgb[:, -1, :]
+    left = rgb[:, :, 0]
+    right = rgb[:, :, -1]
+    border = np.concatenate([top, bottom, left, right], axis=1)
+
+    white_corners = int(np.sum(np.all(corners >= WHITE_COLLAR_THRESHOLD, axis=0)))
+    white_ratio = float(np.mean(np.all(border >= WHITE_COLLAR_THRESHOLD, axis=0)))
+    if white_corners >= 2 and white_ratio >= 0.15:
+        return "white"
+
+    black_corners = int(np.sum(np.all(corners <= BLACK_COLLAR_THRESHOLD, axis=0)))
+    black_ratio = float(np.mean(np.all(border <= BLACK_COLLAR_THRESHOLD, axis=0)))
+    if black_corners >= 2 and black_ratio >= 0.15:
+        return "black"
+
+    return "none"
+
+
+def _build_collar_trimap(rgb: np.ndarray, collar_color: str) -> np.ndarray:
+    """
+    Build a 3-zone uint8 trimap using border-connected flood-fill so interior white/black
+    features (such as white roofs) are never erased:
+      0   = exterior collar (always transparent)
+      128 = thin transition band along the collar edge (refined per-pixel at native zoom)
+      255 = guaranteed interior (always opaque)
+    """
+    _, h, w = rgb.shape
+    if collar_color == "white":
+        candidate = np.all(rgb >= WHITE_COLLAR_THRESHOLD, axis=0)
+    else:
+        candidate = np.all(rgb <= BLACK_COLLAR_THRESHOLD, axis=0)
+
+    # Mark candidate pixels as (200,200,200) and non-candidate pixels as (255,255,255) in RGB mode
+    # (Pillow's ImageDraw.floodfill requires RGB/RGBA tuples rather than 1-channel L mode).
+    val = np.where(candidate, 200, 255).astype(np.uint8)
+    canvas = Image.fromarray(np.dstack([val, val, val]), mode="RGB")
+    px = canvas.load()
+    target = (200, 200, 200)
+    fill = (1, 1, 1)
+
+    for x in range(w):
+        if px[x, 0] == target:
+            ImageDraw.floodfill(canvas, (x, 0), fill)
+        if px[x, h - 1] == target:
+            ImageDraw.floodfill(canvas, (x, h - 1), fill)
+    for y in range(h):
+        if px[0, y] == target:
+            ImageDraw.floodfill(canvas, (0, y), fill)
+        if px[w - 1, y] == target:
+            ImageDraw.floodfill(canvas, (w - 1, y), fill)
+
+    flooded = np.array(canvas, dtype=np.uint8)[:, :, 0]
+    # 0 = exterior collar connected to border; 255 = interior (including interior white roofs)
+    binary_valid = np.where(flooded == 1, 0, 255).astype(np.uint8)
+
+    # Create a ~5px morphological transition band around the exact boundary for high-zoom refinement
+    pil_valid = Image.fromarray(binary_valid, mode="L")
+    eroded = np.array(pil_valid.filter(ImageFilter.MinFilter(7)), dtype=np.uint8)
+    dilated = np.array(pil_valid.filter(ImageFilter.MaxFilter(7)), dtype=np.uint8)
+
+    trimap = np.full((h, w), 128, dtype=np.uint8)
+    trimap[dilated == 0] = 0
+    trimap[eroded == 255] = 255
+    return trimap
+
+
+def ensure_collar_mask(image_id: str, raster_path: Path) -> tuple[Path | None, str]:
+    """
+    Detect and cache a lightweight 3-zone collar trimap GeoTIFF (~40 KB) when an RGB raster
+    has an unmasked white/black rectangular collar (common in drone YCbCr JPEG orthomosaics).
+    """
+    cached = _collar_cache.get(image_id)
+    if cached is not None:
+        mask_p, color = cached
+        if mask_p is None or mask_p.exists():
+            return cached
+
+    mask_path = get_collar_mask_path(image_id)
+    if mask_path.exists():
+        with rasterio.open(mask_path) as msrc:
+            tags = msrc.tags() or {}
+            if tags.get("TRIM_VERSION") == TRIM_VERSION:
+                color = tags.get("COLLAR_COLOR", "none")
+                res = (mask_path if color != "none" else None, color)
+                _collar_cache[image_id] = res
+                return res
+
+    lock = _get_lock(f"{image_id}:collar")
+    with lock:
+        if mask_path.exists():
+            with rasterio.open(mask_path) as msrc:
+                tags = msrc.tags() or {}
+                if tags.get("TRIM_VERSION") == TRIM_VERSION:
+                    color = tags.get("COLLAR_COLOR", "none")
+                    res = (mask_path if color != "none" else None, color)
+                    _collar_cache[image_id] = res
+                    return res
+
+        with rasterio.open(raster_path) as src:
+            rgb_bands, alpha_band = _select_rgb_bands(src)
+            has_nodata = src.nodata is not None and math.isfinite(float(src.nodata))
+            mask_flags = src.mask_flag_enums[0] if src.mask_flag_enums else []
+            has_existing_mask = alpha_band is not None or has_nodata or (
+                MaskFlags.all_valid not in mask_flags and len(mask_flags) > 0
+            )
+            if has_existing_mask or not src.dtypes or src.dtypes[0] != "uint8":
+                _collar_cache[image_id] = (None, "none")
+                return None, "none"
+
+            scale = max(src.width, src.height) / float(COLLAR_MASK_MAX_DIM)
+            if scale > 1.0:
+                out_w = max(1, int(round(src.width / scale)))
+                out_h = max(1, int(round(src.height / scale)))
+            else:
+                out_w, out_h = src.width, src.height
+
+            rgb = src.read(rgb_bands, out_shape=(3, out_h, out_w), resampling=Resampling.nearest)
+            collar_color = _detect_collar_color(rgb)
+            if collar_color == "none":
+                _collar_cache[image_id] = (None, "none")
+                return None, "none"
+
+            trimap = _build_collar_trimap(rgb, collar_color)
+            mask_transform = from_bounds(*src.bounds, out_w, out_h)
+            mask_crs = src.crs
+
+        tmp_mask = mask_path.with_suffix(".tmp.tif")
+        try:
+            with rasterio.open(
+                tmp_mask,
+                "w",
+                driver="GTiff",
+                height=out_h,
+                width=out_w,
+                count=1,
+                dtype="uint8",
+                crs=mask_crs,
+                transform=mask_transform,
+                compress="DEFLATE",
+                tiled=True,
+                blockxsize=256,
+                blockysize=256,
+            ) as dst:
+                dst.write(trimap, 1)
+                dst.update_tags(COLLAR_COLOR=collar_color, TRIM_VERSION=TRIM_VERSION)
+            tmp_mask.replace(mask_path)
+            res = (mask_path, collar_color)
+            _collar_cache[image_id] = res
+            return res
+        except Exception:
+            tmp_mask.unlink(missing_ok=True)
+            _collar_cache[image_id] = (None, "none")
+            return None, "none"
+
+
+def _apply_trimap_to_alpha(
+    rgb_u8: np.ndarray, alpha: np.ndarray, trimap: np.ndarray, collar_color: str
+) -> np.ndarray:
+    """Apply 3-zone trimap to alpha channel with pixel-exact edge refinement."""
+    out_alpha = alpha.copy()
+    out_alpha[trimap == 0] = 0
+
+    edge_zone = trimap == 128
+    if np.any(edge_zone):
+        if collar_color == "white":
+            is_collar_px = (
+                (rgb_u8[0] >= WHITE_COLLAR_THRESHOLD)
+                & (rgb_u8[1] >= WHITE_COLLAR_THRESHOLD)
+                & (rgb_u8[2] >= WHITE_COLLAR_THRESHOLD)
+            )
+        else:
+            is_collar_px = (
+                (rgb_u8[0] <= BLACK_COLLAR_THRESHOLD)
+                & (rgb_u8[1] <= BLACK_COLLAR_THRESHOLD)
+                & (rgb_u8[2] <= BLACK_COLLAR_THRESHOLD)
+            )
+        out_alpha[edge_zone & is_collar_px] = 0
+
+    return out_alpha
 
 
 def _get_mercator_bounds_and_res(
@@ -226,6 +425,7 @@ def _get_mercator_bounds_and_res(
 def compute_tile_metadata(image_id: str, source_path: Path) -> dict:
     """Compute WGS84 bounds, center, minzoom, and maxzoom for TileJSON and Leaflet."""
     raster_path = ensure_visual_raster(image_id, source_path)
+    ensure_collar_mask(image_id, raster_path)
     with rasterio.open(raster_path) as src:
         west, south, east, north = transform_bounds(src.crs, "EPSG:4326", *src.bounds, densify_pts=21)
 
@@ -265,7 +465,7 @@ def build_tilejson(image_id: str, source_path: Path, base_url: str, name: str) -
 
 def make_etag(image_id: str, source_path: Path, suffix: str) -> str:
     stat = source_path.stat()
-    raw = f"{image_id}:{stat.st_size}:{stat.st_mtime_ns}:{suffix}".encode()
+    raw = f"{TRIM_VERSION}:{image_id}:{stat.st_size}:{stat.st_mtime_ns}:{suffix}".encode()
     return f'"{hashlib.sha1(raw).hexdigest()[:20]}"'
 
 
@@ -290,12 +490,16 @@ def _normalize_to_uint8(arr: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
     return out
 
 
-def get_or_create_preview_png(image_id: str, source_path: Path, max_size: int = 512) -> bytes:
-    preview_file = get_preview_path(image_id)
+def get_or_create_preview_png(
+    image_id: str, source_path: Path, max_size: int = 512, trim_collar: bool = True
+) -> bytes:
+    preview_file = get_preview_path(image_id, trim_collar=trim_collar)
     if preview_file.exists():
         return preview_file.read_bytes()
 
     raster_path = ensure_visual_raster(image_id, source_path)
+    mask_path, collar_color = ensure_collar_mask(image_id, raster_path) if trim_collar else (None, "none")
+
     with rasterio.open(raster_path) as src:
         scale = max(src.width, src.height) / float(max_size)
         if scale > 1.0:
@@ -316,6 +520,12 @@ def get_or_create_preview_png(image_id: str, source_path: Path, max_size: int = 
 
         valid_mask = alpha > 0
         rgb_u8 = _normalize_to_uint8(rgb, valid_mask)
+
+        if mask_path is not None and collar_color != "none":
+            with rasterio.open(mask_path) as msrc:
+                trimap = msrc.read(1, out_shape=(out_h, out_w), resampling=Resampling.nearest)
+            alpha = _apply_trimap_to_alpha(rgb_u8, alpha, trimap, collar_color)
+
         rgba = np.dstack([rgb_u8[0], rgb_u8[1], rgb_u8[2], alpha])
 
     buf = io.BytesIO()
@@ -331,7 +541,14 @@ def get_or_create_preview_png(image_id: str, source_path: Path, max_size: int = 
     return png_bytes
 
 
-def render_xyz_tile(image_id: str, source_path: Path, z: int, x: int, y: int) -> bytes | None:
+def render_xyz_tile(
+    image_id: str,
+    source_path: Path,
+    z: int,
+    x: int,
+    y: int,
+    trim_collar: bool = True,
+) -> bytes | None:
     """Render a 256x256 RGBA PNG XYZ tile in EPSG:3857, or return None if outside/empty."""
     if z < 0 or z > 24:
         return None
@@ -353,6 +570,35 @@ def render_xyz_tile(image_id: str, source_path: Path, z: int, x: int, y: int) ->
     ):
         return None
 
+    tile_transform = from_bounds(
+        t_bounds.left,
+        t_bounds.bottom,
+        t_bounds.right,
+        t_bounds.top,
+        TILE_SIZE,
+        TILE_SIZE,
+    )
+
+    trimap: np.ndarray | None = None
+    collar_color = "none"
+    if trim_collar:
+        mask_path, collar_color = ensure_collar_mask(image_id, raster_path)
+        if mask_path is not None and collar_color != "none":
+            with rasterio.open(mask_path) as msrc:
+                with WarpedVRT(
+                    msrc,
+                    crs=WEB_MERCATOR_CRS,
+                    transform=tile_transform,
+                    width=TILE_SIZE,
+                    height=TILE_SIZE,
+                    resampling=Resampling.nearest,
+                    nodata=0,
+                ) as mvrt:
+                    trimap = mvrt.read(1)
+            # Fast-skip tiles that lie completely in the exterior white/black collar!
+            if not np.any(trimap):
+                return None
+
     tile_res_m = (t_bounds.right - t_bounds.left) / float(TILE_SIZE)
     ratio = tile_res_m / max(native_res_m, 1e-4)
     ovr_idx = max((idx for idx, factor in enumerate(overviews) if factor <= ratio), default=None)
@@ -361,14 +607,6 @@ def render_xyz_tile(image_id: str, source_path: Path, z: int, x: int, y: int) ->
     with rasterio.open(raster_path, **open_kwargs) as src:
         rgb_bands, alpha_band = _select_rgb_bands(src)
         add_alpha = alpha_band is None
-        tile_transform = from_bounds(
-            t_bounds.left,
-            t_bounds.bottom,
-            t_bounds.right,
-            t_bounds.top,
-            TILE_SIZE,
-            TILE_SIZE,
-        )
 
         with WarpedVRT(
             src,
@@ -390,6 +628,11 @@ def render_xyz_tile(image_id: str, source_path: Path, z: int, x: int, y: int) ->
             return None
 
         rgb_u8 = _normalize_to_uint8(data[:3], alpha > 0)
+        if trimap is not None and collar_color != "none":
+            alpha = _apply_trimap_to_alpha(rgb_u8, alpha, trimap, collar_color)
+            if not np.any(alpha):
+                return None
+
         rgba = np.dstack([rgb_u8[0], rgb_u8[1], rgb_u8[2], alpha])
 
     buf = io.BytesIO()

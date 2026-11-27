@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { MapContainer, TileLayer, GeoJSON, useMap } from 'react-leaflet'
+import { MapContainer, TileLayer, GeoJSON, Pane, useMap } from 'react-leaflet'
 import L, { type LatLngBoundsExpression } from 'leaflet'
-import { MapPinned, Crosshair, Eye, EyeOff, Layers, Map as MapIcon } from 'lucide-react'
+import {
+  MapPinned,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Layers,
+  Map as MapIcon,
+  Scissors,
+  Signpost,
+} from 'lucide-react'
 import type { ImageAsset, TileJSON } from '../types'
 import { fetchTileJson, getImageTileUrlTemplate } from '../services/api'
 
@@ -31,6 +40,9 @@ const BASEMAPS: Record<
   },
 }
 
+const LABELS_OVERLAY_URL =
+  'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png'
+
 function FitBounds({
   image,
   fitTrigger,
@@ -57,6 +69,8 @@ type MapViewProps = {
 export function MapView({ selectedImage }: MapViewProps) {
   const [basemap, setBasemap] = useState<BasemapId>('osm')
   const [showRaster, setShowRaster] = useState(true)
+  const [trimCollar, setTrimCollar] = useState(true)
+  const [showLabels, setShowLabels] = useState(true)
   const [showFootprint, setShowFootprint] = useState(true)
   const [rasterOpacity, setRasterOpacity] = useState(1)
   const [fitTrigger, setFitTrigger] = useState(0)
@@ -152,6 +166,25 @@ export function MapView({ selectedImage }: MapViewProps) {
 
           <button
             type="button"
+            className={`toggle-pill ${trimCollar ? 'active' : ''}`}
+            disabled={!selectedImage || !showRaster}
+            onClick={() => setTrimCollar(v => !v)}
+            title="Remover automaticamente fundo branco/preto das bordas externas do recorte"
+          >
+            <Scissors size={13} /> Sem fundo
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${showLabels ? 'active' : ''}`}
+            onClick={() => setShowLabels(v => !v)}
+            title="Exibir nomes de ruas, bairros e rodovias sobre a imagem"
+          >
+            <Signpost size={13} /> Ruas
+          </button>
+
+          <button
+            type="button"
             className={`toggle-pill ${showFootprint ? 'active' : ''}`}
             disabled={!selectedImage}
             onClick={() => setShowFootprint(v => !v)}
@@ -208,8 +241,8 @@ export function MapView({ selectedImage }: MapViewProps) {
 
           {selectedImage && tileJson && showRaster && (
             <TileLayer
-              key={`${selectedImage.id}-${tileJson.maxzoom}`}
-              url={getImageTileUrlTemplate(selectedImage.id)}
+              key={`${selectedImage.id}-${tileJson.maxzoom}-${trimCollar ? 'trim' : 'raw'}`}
+              url={getImageTileUrlTemplate(selectedImage.id, trimCollar)}
               bounds={rasterBounds}
               minNativeZoom={tileJson.minzoom}
               maxNativeZoom={tileJson.maxzoom}
@@ -230,6 +263,19 @@ export function MapView({ selectedImage }: MapViewProps) {
                 fillOpacity: showRaster ? 0.04 : 0.18,
               }}
             />
+          )}
+
+          {showLabels && (
+            <Pane name="labels-overlay" style={{ zIndex: 450, pointerEvents: 'none' }}>
+              <TileLayer
+                url={LABELS_OVERLAY_URL}
+                subdomains="abcd"
+                attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>'
+                maxNativeZoom={20}
+                maxZoom={23}
+                opacity={0.95}
+              />
+            </Pane>
           )}
 
           <FitBounds image={selectedImage} fitTrigger={fitTrigger} />
