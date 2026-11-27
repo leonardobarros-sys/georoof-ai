@@ -40,8 +40,10 @@ const BASEMAPS: Record<
   },
 }
 
-const LABELS_OVERLAY_URL =
-  'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png'
+const LABELS_TRANSPORT_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'
+const LABELS_PLACES_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'
 
 function FitBounds({
   image,
@@ -268,12 +270,17 @@ export function MapView({ selectedImage }: MapViewProps) {
           {showLabels && (
             <Pane name="labels-overlay" style={{ zIndex: 450, pointerEvents: 'none' }}>
               <TileLayer
-                url={LABELS_OVERLAY_URL}
-                subdomains="abcd"
-                attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>'
-                maxNativeZoom={20}
+                url={LABELS_TRANSPORT_URL}
+                attribution="Labels &copy; Esri"
+                maxNativeZoom={19}
                 maxZoom={23}
-                opacity={0.95}
+                opacity={0.92}
+              />
+              <TileLayer
+                url={LABELS_PLACES_URL}
+                maxNativeZoom={19}
+                maxZoom={23}
+                opacity={0.92}
               />
             </Pane>
           )}
