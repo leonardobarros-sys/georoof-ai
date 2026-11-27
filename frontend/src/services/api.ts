@@ -13,6 +13,12 @@ import type {
   RoofFeatureCollection,
   RoofPolygonCreatePayload,
   RoofPolygonUpdatePayload,
+  AreaOfInterest,
+  AoiCreatePayload,
+  AoiCategory,
+  DetectionSummary,
+  ProjectAnalytics,
+  ExportFormat,
 } from '../types'
 
 const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
@@ -227,6 +233,7 @@ export async function fetchDetectionRoofs(
   runId: string,
   params?: {
     bbox?: string
+    aoiId?: string
     minConfidence?: number
     reviewStatus?: string
     includeRejected?: boolean
@@ -234,6 +241,7 @@ export async function fetchDetectionRoofs(
 ): Promise<RoofFeatureCollection> {
   const search = new URLSearchParams()
   if (params?.bbox) search.set('bbox', params.bbox)
+  if (params?.aoiId) search.set('aoi_id', params.aoiId)
   if (params?.minConfidence !== undefined) search.set('min_confidence', String(params.minConfidence))
   if (params?.reviewStatus) search.set('review_status', params.reviewStatus)
   if (params?.includeRejected !== undefined) {
@@ -304,4 +312,121 @@ export function getImageTileUrlTemplate(
 ): string {
   const suffix = refreshKey > 0 ? `&v=${refreshKey}` : ''
   return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png?trim_collar=${trimCollar ? 'true' : 'false'}${suffix}`
+}
+
+// ---------------------------------------------------------------------------
+// Stage D5 — AOIs, Built-Up Area Analytics & Exports
+// ---------------------------------------------------------------------------
+
+export async function fetchProjectAois(projectId: string): Promise<AreaOfInterest[]> {
+  const response = await fetch(`${API_URL}/projects/${projectId}/aois`, { cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, 'Não foi possível carregar as áreas de interesse (AOIs).')
+    )
+  }
+  return (await response.json()) as AreaOfInterest[]
+}
+
+export async function createProjectAoi(
+  projectId: string,
+  payload: AoiCreatePayload
+): Promise<AreaOfInterest> {
+  const response = await fetch(`${API_URL}/projects/${projectId}/aois`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao salvar área de interesse (AOI).'))
+  }
+  return (await response.json()) as AreaOfInterest
+}
+
+export async function importProjectAoiFile(
+  projectId: string,
+  file: File,
+  options?: { name?: string; description?: string; category?: AoiCategory }
+): Promise<AreaOfInterest> {
+  const form = new FormData()
+  form.append('file', file)
+  if (options?.name?.trim()) form.append('name', options.name.trim())
+  if (options?.description?.trim()) form.append('description', options.description.trim())
+  if (options?.category) form.append('category', options.category)
+
+  const response = await fetch(`${API_URL}/projects/${projectId}/aois`, {
+    method: 'POST',
+    body: form,
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao importar arquivo de AOI.'))
+  }
+  return (await response.json()) as AreaOfInterest
+}
+
+export async function deleteAoi(aoiId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/aois/${aoiId}`, { method: 'DELETE' })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao excluir área de interesse (AOI).'))
+  }
+}
+
+export async function fetchDetectionSummary(
+  runId: string,
+  options?: { aoiId?: string | null; includeRejected?: boolean; minConfidence?: number }
+): Promise<DetectionSummary> {
+  const search = new URLSearchParams()
+  if (options?.aoiId) search.set('aoi_id', options.aoiId)
+  if (options?.includeRejected) search.set('include_rejected', 'true')
+  if (options?.minConfidence !== undefined) {
+    search.set('min_confidence', String(options.minConfidence))
+  }
+  const qs = search.toString()
+  const response = await fetch(`${API_URL}/detections/${runId}/summary${qs ? `?${qs}` : ''}`, {
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, 'Não foi possível carregar o resumo de área construída.')
+    )
+  }
+  return (await response.json()) as DetectionSummary
+}
+
+export async function fetchProjectAnalytics(
+  projectId: string,
+  includeRejected = false
+): Promise<ProjectAnalytics> {
+  const qs = includeRejected ? '?include_rejected=true' : ''
+  const response = await fetch(`${API_URL}/projects/${projectId}/analytics${qs}`, {
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, 'Não foi possível carregar a consolidação do projeto.')
+    )
+  }
+  return (await response.json()) as ProjectAnalytics
+}
+
+export function getDetectionExportUrl(
+  runId: string,
+  format: ExportFormat,
+  options?: { aoiId?: string | null; includeRejected?: boolean }
+): string {
+  const search = new URLSearchParams({ format })
+  if (options?.aoiId) search.set('aoi_id', options.aoiId)
+  if (options?.includeRejected) search.set('include_rejected', 'true')
+  return `${API_URL}/detections/${runId}/export?${search.toString()}`
+}
+
+export function getDetectionPdfReportUrl(
+  runId: string,
+  options?: { aoiId?: string | null; includeRejected?: boolean }
+): string {
+  const search = new URLSearchParams()
+  if (options?.aoiId) search.set('aoi_id', options.aoiId)
+  if (options?.includeRejected) search.set('include_rejected', 'true')
+  const qs = search.toString()
+  return `${API_URL}/detections/${runId}/report.pdf${qs ? `?${qs}` : ''}`
 }

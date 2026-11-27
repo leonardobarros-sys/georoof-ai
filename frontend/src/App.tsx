@@ -11,6 +11,11 @@ import type {
   FootprintPolygon,
   RoofFeature,
   RoofPolygonUpdatePayload,
+  WorkspaceTab,
+  AreaOfInterest,
+  AoiCategory,
+  DetectionSummary,
+  ProjectAnalytics,
 } from './types'
 import {
   checkHealth,
@@ -30,6 +35,12 @@ import {
   createManualRoof,
   updateRoofPolygon,
   deleteRoofPolygon,
+  fetchProjectAois,
+  createProjectAoi,
+  importProjectAoiFile,
+  deleteAoi,
+  fetchDetectionSummary,
+  fetchProjectAnalytics,
   formatBytes,
 } from './services/api'
 import { Sidebar } from './components/Sidebar'
@@ -40,11 +51,21 @@ import { ImageMetadataPanel } from './components/ImageMetadataPanel'
 import { ImageLibraryTable } from './components/ImageLibraryTable'
 import { RoofDetectionModal } from './components/RoofDetectionModal'
 import { RoofInspectorPanel } from './components/RoofInspectorPanel'
+import { AnalyticsDashboard } from './components/AnalyticsDashboard'
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('workspace')
   const [projects, setProjects] = useState<Project[]>([])
   const [images, setImages] = useState<ImageAsset[]>([])
   const [jobs, setJobs] = useState<ProcessingJob[]>([])
+  const [aois, setAois] = useState<AreaOfInterest[]>([])
+  const [selectedAoiId, setSelectedAoiId] = useState<string | null>(null)
+  const [includeRejectedAnalytics, setIncludeRejectedAnalytics] = useState(false)
+  const [detectionSummary, setDetectionSummary] = useState<DetectionSummary | null>(null)
+  const [projectAnalytics, setProjectAnalytics] = useState<ProjectAnalytics | null>(null)
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false)
+  const [externalAoiDrawTrigger, setExternalAoiDrawTrigger] = useState(0)
+  const [aoiFocusTrigger, setAoiFocusTrigger] = useState(0)
   const [selectedProject, setSelectedProject] = useState('')
   const [selectedImage, setSelectedImage] = useState<ImageAsset | null>(null)
   const [detections, setDetections] = useState<DetectionRun[]>([])
@@ -116,7 +137,7 @@ export default function App() {
     }
   }, [])
 
-  const loadRoofsForRun = useCallback(async (runId: string | null) => {
+  const loadRoofsForRun = useCallback(async (runId: string | null, aoiId?: string | null) => {
     if (!runId) {
       setRoofs([])
       setSelectedRoofId(null)
@@ -124,12 +145,57 @@ export default function App() {
       setEditDirty(false)
       return
     }
-    const collection = await fetchDetectionRoofs(runId, { includeRejected: true })
+    const collection = await fetchDetectionRoofs(runId, {
+      includeRejected: true,
+      aoiId: aoiId || undefined,
+    })
     setRoofs(collection.features)
     setSelectedRoofId(prev =>
       prev && collection.features.some(f => f.properties.id === prev) ? prev : null
     )
   }, [])
+
+  const loadAoisForProject = useCallback(async (projectId: string) => {
+    if (!projectId) {
+      setAois([])
+      setSelectedAoiId(null)
+      return
+    }
+    const list = await fetchProjectAois(projectId)
+    setAois(list)
+    setSelectedAoiId(prev => (prev && list.some(item => item.id === prev) ? prev : null))
+  }, [])
+
+  const refreshAnalytics = useCallback(
+    async (
+      projectId: string,
+      runId: string | null,
+      aoiId: string | null,
+      includeRejected: boolean
+    ) => {
+      if (!projectId) {
+        setProjectAnalytics(null)
+        setDetectionSummary(null)
+        return
+      }
+      setLoadingAnalytics(true)
+      try {
+        const [projData, runData] = await Promise.all([
+          fetchProjectAnalytics(projectId, includeRejected),
+          runId
+            ? fetchDetectionSummary(runId, { aoiId, includeRejected })
+            : Promise.resolve(null),
+        ])
+        setProjectAnalytics(projData)
+        setDetectionSummary(runData)
+      } catch {
+        // Ignore transient analytics refresh errors
+      } finally {
+        setLoadingAnalytics(false)
+      }
+    },
+    []
+  )
 
   const loadDetectionsForImage = useCallback(
     async (imageId: string | undefined, preferredRunId?: string): Promise<string | null> => {
@@ -200,7 +266,8 @@ export default function App() {
               | null
             const summaryRunId = typeof summary?.run_id === 'string' ? summary.run_id : undefined
             const resolvedRunId = await loadDetectionsForImage(currentImgId, summaryRunId)
-            await loadRoofsForRun(resolvedRunId)
+            await loadRoofsForRun(resolvedRunId, selectedAoiId)
+            void refreshAnalytics(projectId, resolvedRunId, selectedAoiId, includeRejectedAnalytics)
             if (summary && typeof summary.total_roofs === 'number') {
               setMessage(
                 `Detecção de telhados concluída: ${summary.total_roofs} telhado(s) identificado(s).`
@@ -212,7 +279,7 @@ export default function App() {
         }
       }
     },
-    [loadImagesList, loadDetectionsForImage, loadRoofsForRun]
+    [loadImagesList, loadDetectionsForImage, loadRoofsForRun, refreshAnalytics, selectedAoiId, includeRejectedAnalytics]
   )
 
   useEffect(() => {
@@ -223,13 +290,17 @@ export default function App() {
 
   useEffect(() => {
     prevActiveJobIdsRef.current = new Set()
+    setSelectedAoiId(null)
     loadImagesList(selectedProject).catch((e: unknown) =>
       setError(e instanceof Error ? e.message : 'Erro ao carregar imagens.')
     )
     loadJobsList(selectedProject).catch(() => {
       // Ignore transient queue polling errors
     })
-  }, [selectedProject, loadImagesList, loadJobsList])
+    loadAoisForProject(selectedProject).catch(() => {
+      setAois([])
+    })
+  }, [selectedProject, loadImagesList, loadJobsList, loadAoisForProject])
 
   useEffect(() => {
     setSelectedRoofId(null)
@@ -247,10 +318,14 @@ export default function App() {
     setSelectedRoofId(null)
     setEditingRoofId(null)
     setEditDirty(false)
-    loadRoofsForRun(selectedRunId).catch((e: unknown) => {
+    loadRoofsForRun(selectedRunId, selectedAoiId).catch((e: unknown) => {
       setError(e instanceof Error ? e.message : 'Erro ao carregar polígonos de telhados.')
     })
-  }, [selectedRunId, loadRoofsForRun])
+  }, [selectedRunId, selectedAoiId, loadRoofsForRun])
+
+  useEffect(() => {
+    void refreshAnalytics(selectedProject, selectedRunId, selectedAoiId, includeRejectedAnalytics)
+  }, [selectedProject, selectedRunId, selectedAoiId, includeRejectedAnalytics, refreshAnalytics])
 
   useEffect(() => {
     if (!selectedProject) return
@@ -416,6 +491,7 @@ export default function App() {
       setRoofs(prev => [created, ...prev])
       setSelectedRoofId(created.properties.id)
       await refreshDetectionCounts(selectedImage?.id)
+      void refreshAnalytics(selectedProject, selectedRunId, selectedAoiId, includeRejectedAnalytics)
       setMessage(
         `Telhado manual cadastrado (${created.properties.area_m2.toFixed(1)} m²).`
       )
@@ -431,6 +507,7 @@ export default function App() {
       const updated = await updateRoofPolygon(roofId, payload)
       setRoofs(prev => prev.map(item => (item.properties.id === roofId ? updated : item)))
       await refreshDetectionCounts(selectedImage?.id)
+      void refreshAnalytics(selectedProject, selectedRunId, selectedAoiId, includeRejectedAnalytics)
       if (payload.geometry) {
         setMessage(
           `Contorno atualizado (${updated.properties.area_m2.toFixed(1)} m² · ${updated.properties.perimeter_m.toFixed(1)} m).`
@@ -453,6 +530,7 @@ export default function App() {
         setEditDirty(false)
       }
       await refreshDetectionCounts(selectedImage?.id)
+      void refreshAnalytics(selectedProject, selectedRunId, selectedAoiId, includeRejectedAnalytics)
       setMessage('Polígono de telhado excluído com sucesso.')
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erro ao excluir telhado.')
@@ -487,15 +565,97 @@ export default function App() {
     }
   }
 
+  async function handleSaveDrawnAoi(
+    name: string,
+    category: AoiCategory,
+    geometry: FootprintPolygon
+  ) {
+    if (!selectedProject) return
+    setError('')
+    setMessage('')
+    try {
+      const created = await createProjectAoi(selectedProject, {
+        name,
+        category,
+        geometry,
+      })
+      await loadAoisForProject(selectedProject)
+      setSelectedAoiId(created.id)
+      setAnalysisAoi(null)
+      setMessage(`AOI "${created.name}" salva (${created.area_m2.toLocaleString('pt-BR')} m²).`)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao salvar área de interesse (AOI).')
+    }
+  }
+
+  async function handleImportAoiFile(
+    file: File,
+    options: { name?: string; category: AoiCategory }
+  ) {
+    if (!selectedProject) return
+    setError('')
+    setMessage('')
+    try {
+      const created = await importProjectAoiFile(selectedProject, file, options)
+      await loadAoisForProject(selectedProject)
+      setSelectedAoiId(created.id)
+      setMessage(
+        `AOI "${created.name}" importada (${created.area_m2.toLocaleString('pt-BR')} m² · ${created.area_ha.toFixed(3)} ha).`
+      )
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao importar arquivo de AOI.')
+    }
+  }
+
+  async function handleDeleteAoi(aoi: AreaOfInterest) {
+    const confirmed = window.confirm(`Excluir a Área de Interesse "${aoi.name}"?`)
+    if (!confirmed) return
+    setError('')
+    setMessage('')
+    try {
+      await deleteAoi(aoi.id)
+      if (selectedAoiId === aoi.id) setSelectedAoiId(null)
+      await loadAoisForProject(selectedProject)
+      void refreshAnalytics(
+        selectedProject,
+        selectedRunId,
+        selectedAoiId === aoi.id ? null : selectedAoiId,
+        includeRejectedAnalytics
+      )
+      setMessage(`AOI "${aoi.name}" excluída com sucesso.`)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao excluir AOI.')
+    }
+  }
+
+  function handleRequestDrawAoiOnMap() {
+    setActiveTab('workspace')
+    setExternalAoiDrawTrigger(n => n + 1)
+  }
+
+  function handleOpenAoiOnMap(aoiId: string | null) {
+    setSelectedAoiId(aoiId)
+    setActiveTab('workspace')
+    if (aoiId) {
+      setAoiFocusTrigger(n => n + 1)
+    }
+  }
+
   return (
     <div className="app-shell">
-      <Sidebar />
+      <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} aoisCount={aois.length} />
 
       <main className="main">
         <header className="topbar">
           <div>
-            <span className="eyebrow">PLATAFORMA / INGESTÃO & IA</span>
-            <h1>Central de imagens</h1>
+            <span className="eyebrow">
+              {activeTab === 'analytics'
+                ? 'PLATAFORMA / MÉTRICAS, AOIS & EXPORTAÇÃO'
+                : 'PLATAFORMA / INGESTÃO & IA'}
+            </span>
+            <h1>
+              {activeTab === 'analytics' ? 'Análises e Área Construída' : 'Central de imagens'}
+            </h1>
           </div>
           <div className="top-actions">
             <span
@@ -537,101 +697,141 @@ export default function App() {
           onUploadFile={handleUploadFile}
         />
 
-        <section className="stats">
-          <div className="stat-card">
-            <div className="stat-icon blue">
-              <Images size={19} />
-            </div>
-            <div>
-              <small>IMAGENS IMPORTADAS</small>
-              <strong>{images.length}</strong>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon purple">
-              <MapPinned size={19} />
-            </div>
-            <div>
-              <small>PROJETO ATIVO</small>
-              <strong className="stat-project">{currentProject?.name ?? 'Nenhum'}</strong>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon green">
-              <Layers3 size={19} />
-            </div>
-            <div>
-              <small>ARMAZENAMENTO NO PROJETO</small>
-              <strong>{formatBytes(totalSize)}</strong>
-            </div>
-          </div>
-        </section>
-
-        <ProcessingQueuePanel
-          jobs={jobs}
-          onRefresh={() => void loadJobsList(selectedProject)}
-          onCancelJob={handleCancelJob}
-        />
-
-        <section className="content-grid">
-          <MapView
+        {activeTab === 'analytics' ? (
+          <AnalyticsDashboard
+            projectName={currentProject?.name ?? null}
+            images={images}
             selectedImage={selectedImage}
-            refreshKey={rasterRefreshKey}
+            onSelectImage={setSelectedImage}
             detections={detections}
             selectedRunId={selectedRunId}
             onSelectRun={setSelectedRunId}
-            roofs={roofs}
-            selectedRoofId={selectedRoofId}
-            onSelectRoof={setSelectedRoofId}
-            editingRoofId={editingRoofId}
-            editDirty={editDirty}
-            savingEdit={savingEdit}
-            onStartEditRoof={handleStartEditRoof}
-            onEditDirtyChange={setEditDirty}
-            onSaveEditRoof={handleSaveEditRoof}
-            onCancelEditRoof={handleCancelEditRoof}
-            getEditedGeometryRef={getEditedGeometryRef}
-            onOpenDetectModal={() => setDetectModalOpen(true)}
-            analysisAoi={analysisAoi}
-            onChangeAnalysisAoi={setAnalysisAoi}
-            onCreateManualRoof={handleCreateManualRoof}
-            onUpdateRoof={handleUpdateRoof}
-            onDeleteRoof={handleDeleteRoof}
+            aois={aois}
+            selectedAoiId={selectedAoiId}
+            onSelectAoi={setSelectedAoiId}
+            includeRejected={includeRejectedAnalytics}
+            onToggleIncludeRejected={setIncludeRejectedAnalytics}
+            summary={detectionSummary}
+            projectAnalytics={projectAnalytics}
+            loadingAnalytics={loadingAnalytics}
+            onRefreshAnalytics={() =>
+              void refreshAnalytics(
+                selectedProject,
+                selectedRunId,
+                selectedAoiId,
+                includeRejectedAnalytics
+              )
+            }
+            onRequestDrawAoiOnMap={handleRequestDrawAoiOnMap}
+            onImportAoiFile={handleImportAoiFile}
+            onDeleteAoi={handleDeleteAoi}
+            onOpenOnMap={handleOpenAoiOnMap}
           />
+        ) : (
+          <>
+            <section className="stats">
+              <div className="stat-card">
+                <div className="stat-icon blue">
+                  <Images size={19} />
+                </div>
+                <div>
+                  <small>IMAGENS IMPORTADAS</small>
+                  <strong>{images.length}</strong>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-icon purple">
+                  <MapPinned size={19} />
+                </div>
+                <div>
+                  <small>PROJETO ATIVO</small>
+                  <strong className="stat-project">{currentProject?.name ?? 'Nenhum'}</strong>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-icon green">
+                  <Layers3 size={19} />
+                </div>
+                <div>
+                  <small>ARMAZENAMENTO NO PROJETO</small>
+                  <strong>{formatBytes(totalSize)}</strong>
+                </div>
+              </div>
+            </section>
 
-          <div className="side-stack">
-            <RoofInspectorPanel
-              activeRun={activeRun}
-              selectedRoof={selectedRoof}
-              isEditingGeometry={editingRoofId !== null && editingRoofId === selectedRoofId}
-              editDirty={editDirty}
-              savingEdit={savingEdit}
-              onStartEditGeometry={handleStartEditRoof}
-              onSaveEditGeometry={handleSaveEditRoof}
-              onCancelEditGeometry={handleCancelEditRoof}
-              onUpdateRoof={handleUpdateRoof}
-              onDeleteRoof={handleDeleteRoof}
-              onClearSelection={() => setSelectedRoofId(null)}
+            <ProcessingQueuePanel
+              jobs={jobs}
+              onRefresh={() => void loadJobsList(selectedProject)}
+              onCancelJob={handleCancelJob}
             />
 
-            <ImageMetadataPanel
+            <section className="content-grid">
+              <MapView
+                selectedImage={selectedImage}
+                refreshKey={rasterRefreshKey}
+                detections={detections}
+                selectedRunId={selectedRunId}
+                onSelectRun={setSelectedRunId}
+                roofs={roofs}
+                selectedRoofId={selectedRoofId}
+                onSelectRoof={setSelectedRoofId}
+                editingRoofId={editingRoofId}
+                editDirty={editDirty}
+                savingEdit={savingEdit}
+                onStartEditRoof={handleStartEditRoof}
+                onEditDirtyChange={setEditDirty}
+                onSaveEditRoof={handleSaveEditRoof}
+                onCancelEditRoof={handleCancelEditRoof}
+                getEditedGeometryRef={getEditedGeometryRef}
+                onOpenDetectModal={() => setDetectModalOpen(true)}
+                analysisAoi={analysisAoi}
+                onChangeAnalysisAoi={setAnalysisAoi}
+                savedAois={aois}
+                selectedAoiId={selectedAoiId}
+                onSelectAoi={setSelectedAoiId}
+                onSaveDrawnAoi={handleSaveDrawnAoi}
+                externalAoiDrawTrigger={externalAoiDrawTrigger}
+                aoiFocusTrigger={aoiFocusTrigger}
+                onCreateManualRoof={handleCreateManualRoof}
+                onUpdateRoof={handleUpdateRoof}
+                onDeleteRoof={handleDeleteRoof}
+              />
+
+              <div className="side-stack">
+                <RoofInspectorPanel
+                  activeRun={activeRun}
+                  selectedRoof={selectedRoof}
+                  isEditingGeometry={editingRoofId !== null && editingRoofId === selectedRoofId}
+                  editDirty={editDirty}
+                  savingEdit={savingEdit}
+                  onStartEditGeometry={handleStartEditRoof}
+                  onSaveEditGeometry={handleSaveEditRoof}
+                  onCancelEditGeometry={handleCancelEditRoof}
+                  onUpdateRoof={handleUpdateRoof}
+                  onDeleteRoof={handleDeleteRoof}
+                  onClearSelection={() => setSelectedRoofId(null)}
+                />
+
+                <ImageMetadataPanel
+                  selectedImage={selectedImage}
+                  refreshKey={rasterRefreshKey}
+                  onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
+                  onDeleteImage={handleDeleteImage}
+                  onOpenDetectModal={() => setDetectModalOpen(true)}
+                />
+              </div>
+            </section>
+
+            <ImageLibraryTable
+              images={images}
               selectedImage={selectedImage}
-              refreshKey={rasterRefreshKey}
-              onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
+              onSelectImage={setSelectedImage}
               onDeleteImage={handleDeleteImage}
-              onOpenDetectModal={() => setDetectModalOpen(true)}
             />
-          </div>
-        </section>
+          </>
+        )}
 
-        <ImageLibraryTable
-          images={images}
-          selectedImage={selectedImage}
-          onSelectImage={setSelectedImage}
-          onDeleteImage={handleDeleteImage}
-        />
-
-        <footer>GeoRoof AI · v0.4.0 · Dados geoespaciais com rastreabilidade</footer>
+        <footer>GeoRoof AI · v0.5.0 · Dados geoespaciais com rastreabilidade</footer>
       </main>
 
       <RoofDetectionModal

@@ -2,6 +2,7 @@ import shutil
 import uuid
 from pathlib import Path
 from datetime import datetime, date, timezone
+from typing import Literal
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile, File, Form
 from fastapi.responses import FileResponse
@@ -9,7 +10,15 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from geoalchemy2.shape import from_shape, to_shape
 from app.db.session import get_db
-from app.models.models import Project, ImageAsset, ProcessingJob, DetectionRun, RoofPolygon, utc_now
+from app.models.models import (
+    AreaOfInterest,
+    Project,
+    ImageAsset,
+    ProcessingJob,
+    DetectionRun,
+    RoofPolygon,
+    utc_now,
+)
 from app.schemas.schemas import (
     ProjectCreate,
     ProjectUpdate,
@@ -25,6 +34,25 @@ from app.schemas.schemas import (
     RoofPolygonUpdate,
     RoofFeatureOut,
     RoofFeatureCollectionOut,
+    AoiCreate,
+    AoiOut,
+    DetectionSummaryOut,
+    ProjectAnalyticsOut,
+)
+from app.services.analytics_service import (
+    VALID_AOI_CATEGORIES,
+    compute_detection_summary,
+    compute_metric_area_and_perimeter,
+    compute_project_analytics,
+    normalize_multipolygon_4326,
+    parse_aoi_upload,
+)
+from app.services.export_service import (
+    build_csv_export,
+    build_geojson_export,
+    build_gpkg_export,
+    build_pdf_report,
+    build_shapefile_zip_export,
 )
 from app.services.raster_service import inspect_geotiff, RasterValidationError
 from app.services.tile_service import (
@@ -225,25 +253,32 @@ def serialize_roof_feature(roof: RoofPolygon) -> dict:
     }
 
 
-def _compute_postgis_metrics(db: Session, polygon_4326) -> tuple[float, float]:
-    """Calculate exact geodesic area_m2 and perimeter_m in PostGIS (geography), with pyproj fallback."""
-    from sqlalchemy import text
+def serialize_aoi(aoi: AreaOfInterest) -> dict:
+    geom = to_shape(aoi.geometry)
+    if geom.geom_type == "MultiPolygon" and len(geom.geoms) == 1:
+        geom_geojson = geom.geoms[0].__geo_interface__
+    else:
+        geom_geojson = geom.__geo_interface__
+    return {
+        "id": aoi.id,
+        "project_id": aoi.project_id,
+        "name": aoi.name,
+        "description": aoi.description,
+        "category": aoi.category,
+        "area_m2": round(float(aoi.area_m2), 2),
+        "area_ha": round(float(aoi.area_m2) / 10000.0, 4),
+        "perimeter_m": round(float(aoi.perimeter_m), 2),
+        "source": aoi.source,
+        "properties": aoi.properties or {},
+        "geometry_geojson": geom_geojson,
+        "created_at": aoi.created_at,
+        "updated_at": aoi.updated_at,
+    }
 
-    try:
-        wkt = polygon_4326.wkt
-        row = db.execute(
-            text(
-                "SELECT "
-                "ST_Area(ST_MakeValid(ST_GeomFromText(:wkt, 4326))::geography) AS area_m2, "
-                "ST_Perimeter(ST_MakeValid(ST_GeomFromText(:wkt, 4326))::geography) AS perimeter_m"
-            ),
-            {"wkt": wkt},
-        ).fetchone()
-        if row and row[0] is not None and row[1] is not None:
-            return round(float(row[0]), 2), round(float(row[1]), 2)
-    except Exception:
-        pass
-    return compute_geodesic_metrics(polygon_4326)
+
+def _compute_postgis_metrics(db: Session, polygon_4326, image_crs: str | None = None) -> tuple[float, float]:
+    """Calculate exact metric area_m2 and perimeter_m in PostGIS (image UTM SRID or WGS84 geography)."""
+    return compute_metric_area_and_perimeter(db, polygon_4326, image_crs=image_crs)
 
 
 def enqueue_cog_generation(db: Session, item: ImageAsset) -> ProcessingJob:
@@ -696,6 +731,7 @@ def list_image_detections(image_id: uuid.UUID, db: Session = Depends(get_db)):
 def list_detection_roofs(
     run_id: uuid.UUID,
     bbox: str | None = Query(default=None, description="minx,miny,maxx,maxy in EPSG:4326"),
+    aoi_id: uuid.UUID | None = Query(default=None, description="Filtrar telhados que intersectam a AOI"),
     min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
     review_status: str | None = Query(default=None),
     include_rejected: bool = Query(default=True),
@@ -706,6 +742,14 @@ def list_detection_roofs(
         raise HTTPException(404, "Execução de detecção não encontrada.")
 
     query = db.query(RoofPolygon).filter(RoofPolygon.run_id == run_id)
+
+    if aoi_id is not None:
+        aoi = db.get(AreaOfInterest, aoi_id)
+        if not aoi:
+            raise HTTPException(404, "Área de interesse (AOI) não encontrada.")
+        query = query.join(AreaOfInterest, AreaOfInterest.id == aoi_id).filter(
+            func.ST_Intersects(RoofPolygon.geometry, AreaOfInterest.geometry)
+        )
 
     if bbox:
         parts = [p.strip() for p in bbox.split(",")]
@@ -755,7 +799,8 @@ def create_manual_roof(
     except ValueError as exc:
         raise HTTPException(422, f"Geometria do polígono inválida: {exc}") from exc
 
-    area_m2, perimeter_m = _compute_postgis_metrics(db, polygon)
+    image = db.get(ImageAsset, run.image_id)
+    area_m2, perimeter_m = _compute_postgis_metrics(db, polygon, image_crs=image.crs if image else None)
     if area_m2 <= 0.1:
         raise HTTPException(422, "Polígono muito pequeno ou degenerado.")
 
@@ -798,7 +843,8 @@ def update_roof_polygon(
             polygon = normalize_polygon_4326(payload.geometry)
         except ValueError as exc:
             raise HTTPException(422, f"Geometria do polígono inválida: {exc}") from exc
-        area_m2, perimeter_m = _compute_postgis_metrics(db, polygon)
+        image = db.get(ImageAsset, roof.image_id)
+        area_m2, perimeter_m = _compute_postgis_metrics(db, polygon, image_crs=image.crs if image else None)
         if area_m2 <= 0.1:
             raise HTTPException(422, "Polígono editado muito pequeno ou degenerado.")
         roof.geometry = from_shape(polygon, srid=4326)
@@ -910,3 +956,300 @@ def cancel_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
             pass
 
     return serialize_job(job)
+
+
+# ---------------------------------------------------------------------------
+# Stage D5 — Areas of Interest (AOIs), Built-Up Area Analytics & Exports
+# ---------------------------------------------------------------------------
+
+
+def _persist_aoi(
+    db: Session,
+    project: Project,
+    name: str,
+    description: str | None,
+    category: str,
+    multipolygon,
+    source: str,
+    properties: dict,
+) -> AreaOfInterest:
+    cleaned_name = (name or "").strip()
+    if not cleaned_name:
+        raise HTTPException(422, "O nome da área de interesse (AOI) é obrigatório.")
+
+    cleaned_category = (category or "custom").strip().lower()
+    if cleaned_category not in VALID_AOI_CATEGORIES:
+        cleaned_category = "custom"
+
+    # Prefer projected metric CRS from a project image if available, else WGS84 geography
+    sample_image = (
+        db.query(ImageAsset)
+        .filter(ImageAsset.project_id == project.id)
+        .order_by(ImageAsset.created_at.desc())
+        .first()
+    )
+    area_m2, perimeter_m = compute_metric_area_and_perimeter(
+        db, multipolygon, image_crs=sample_image.crs if sample_image else None
+    )
+    if area_m2 <= 1.0:
+        raise HTTPException(422, "A área de interesse (AOI) é muito pequena ou degenerada.")
+
+    aoi = AreaOfInterest(
+        project_id=project.id,
+        name=cleaned_name[:160],
+        description=description.strip() if description and description.strip() else None,
+        category=cleaned_category,
+        geometry=from_shape(multipolygon, srid=4326),
+        area_m2=area_m2,
+        perimeter_m=perimeter_m,
+        source=source,
+        properties=properties or {},
+    )
+    db.add(aoi)
+    db.commit()
+    db.refresh(aoi)
+    return aoi
+
+
+@router.get("/projects/{project_id}/aois", response_model=list[AoiOut])
+def list_project_aois(project_id: uuid.UUID, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projeto não encontrado.")
+    aois = (
+        db.query(AreaOfInterest)
+        .filter(AreaOfInterest.project_id == project_id)
+        .order_by(AreaOfInterest.created_at.desc())
+        .all()
+    )
+    return [serialize_aoi(item) for item in aois]
+
+
+@router.post("/projects/{project_id}/aois", response_model=AoiOut, status_code=201)
+async def create_project_aoi(
+    project_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    Create an Area of Interest (AOI) for a project.
+    Accepts either:
+      - application/json (AoiCreate payload with GeoJSON geometry)
+      - multipart/form-data (file=.geojson/.json/.gpkg + optional name, description, category)
+    """
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projeto não encontrado.")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(422, "Envie um arquivo GeoJSON (.geojson/.json) ou GeoPackage (.gpkg) no campo 'file'.")
+        raw_bytes = await upload.read()
+        filename = getattr(upload, "filename", None) or "aoi.geojson"
+        try:
+            mp, source_tag, extracted_props = parse_aoi_upload(filename, raw_bytes)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+        raw_name = str(form.get("name") or "").strip()
+        if not raw_name:
+            raw_name = (
+                str(extracted_props.get("name") or extracted_props.get("nome") or Path(filename).stem).strip()
+                or "AOI importada"
+            )
+        raw_desc = str(form.get("description") or "").strip() or None
+        raw_cat = str(form.get("category") or "custom").strip()
+        aoi = _persist_aoi(db, project, raw_name, raw_desc, raw_cat, mp, source_tag, extracted_props)
+        return serialize_aoi(aoi)
+
+    try:
+        body = await request.json()
+        payload = AoiCreate.model_validate(body)
+    except Exception as exc:
+        raise HTTPException(422, f"Payload JSON inválido para AOI: {exc}") from exc
+
+    try:
+        mp = normalize_multipolygon_4326(payload.geometry)
+    except ValueError as exc:
+        raise HTTPException(422, f"Geometria da AOI inválida: {exc}") from exc
+
+    aoi = _persist_aoi(
+        db,
+        project=project,
+        name=payload.name,
+        description=payload.description,
+        category=payload.category,
+        multipolygon=mp,
+        source="draw",
+        properties=payload.properties,
+    )
+    return serialize_aoi(aoi)
+
+
+@router.post("/projects/{project_id}/aois/import", response_model=AoiOut, status_code=201)
+async def import_project_aoi_file(
+    project_id: uuid.UUID,
+    file: UploadFile = File(...),
+    name: str | None = Form(None),
+    description: str | None = Form(None),
+    category: str = Form("custom"),
+    db: Session = Depends(get_db),
+):
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projeto não encontrado.")
+
+    try:
+        content = await file.read()
+        filename = file.filename or "aoi.geojson"
+        mp, source_tag, extracted_props = parse_aoi_upload(filename, content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        await file.close()
+
+    resolved_name = (name or "").strip()
+    if not resolved_name:
+        resolved_name = (
+            str(extracted_props.get("name") or extracted_props.get("nome") or Path(filename).stem).strip()
+            or "AOI importada"
+        )
+
+    aoi = _persist_aoi(db, project, resolved_name, description, category, mp, source_tag, extracted_props)
+    return serialize_aoi(aoi)
+
+
+@router.delete("/aois/{aoi_id}", status_code=204)
+def delete_aoi(aoi_id: uuid.UUID, db: Session = Depends(get_db)):
+    aoi = db.get(AreaOfInterest, aoi_id)
+    if not aoi:
+        raise HTTPException(404, "Área de interesse (AOI) não encontrada.")
+    db.delete(aoi)
+    db.commit()
+    return None
+
+
+def _resolve_run_context(
+    db: Session,
+    run_id: uuid.UUID,
+    aoi_id: uuid.UUID | None,
+) -> tuple[DetectionRun, ImageAsset, Project, AreaOfInterest | None]:
+    run = db.get(DetectionRun, run_id)
+    if not run:
+        raise HTTPException(404, "Execução de detecção não encontrada.")
+    image = db.get(ImageAsset, run.image_id)
+    if not image:
+        raise HTTPException(404, "Imagem associada à detecção não encontrada.")
+    project = db.get(Project, run.project_id)
+    if not project:
+        raise HTTPException(404, "Projeto associado à detecção não encontrado.")
+
+    aoi = None
+    if aoi_id is not None:
+        aoi = db.get(AreaOfInterest, aoi_id)
+        if not aoi:
+            raise HTTPException(404, "Área de interesse (AOI) não encontrada.")
+    return run, image, project, aoi
+
+
+@router.get("/detections/{run_id}/summary", response_model=DetectionSummaryOut)
+def get_detection_summary(
+    run_id: uuid.UUID,
+    aoi_id: uuid.UUID | None = Query(default=None),
+    include_rejected: bool = Query(default=False),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
+    db: Session = Depends(get_db),
+):
+    run, image, _project, aoi = _resolve_run_context(db, run_id, aoi_id)
+    return compute_detection_summary(
+        db=db,
+        run=run,
+        image=image,
+        aoi=aoi,
+        include_rejected=include_rejected,
+        min_confidence=min_confidence,
+    )
+
+
+@router.get("/projects/{project_id}/analytics", response_model=ProjectAnalyticsOut)
+def get_project_analytics(
+    project_id: uuid.UUID,
+    include_rejected: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Projeto não encontrado.")
+    return compute_project_analytics(db=db, project=project, include_rejected=include_rejected)
+
+
+@router.get("/detections/{run_id}/export")
+def export_detection_roofs(
+    run_id: uuid.UUID,
+    format: Literal["geojson", "csv", "gpkg", "shp"] = Query(default="geojson"),
+    aoi_id: uuid.UUID | None = Query(default=None),
+    include_rejected: bool = Query(default=False),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
+    db: Session = Depends(get_db),
+):
+    run, image, _project, aoi = _resolve_run_context(db, run_id, aoi_id)
+
+    try:
+        if format == "geojson":
+            raw, filename, media_type = build_geojson_export(db, run, image, aoi, include_rejected, min_confidence)
+        elif format == "csv":
+            raw, filename, media_type = build_csv_export(db, run, image, aoi, include_rejected, min_confidence)
+        elif format == "gpkg":
+            raw, filename, media_type = build_gpkg_export(db, run, image, aoi, include_rejected, min_confidence)
+        elif format == "shp":
+            raw, filename, media_type = build_shapefile_zip_export(
+                db, run, image, aoi, include_rejected, min_confidence
+            )
+        else:
+            raise HTTPException(400, f"Formato de exportação não suportado: {format}")
+    except RuntimeError as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/detections/{run_id}/report.pdf")
+def export_detection_pdf_report(
+    run_id: uuid.UUID,
+    aoi_id: uuid.UUID | None = Query(default=None),
+    include_rejected: bool = Query(default=False),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
+    db: Session = Depends(get_db),
+):
+    run, image, project, aoi = _resolve_run_context(db, run_id, aoi_id)
+    try:
+        raw, filename, media_type = build_pdf_report(
+            db=db,
+            run=run,
+            image=image,
+            project=project,
+            aoi=aoi,
+            include_rejected=include_rejected,
+            min_confidence=min_confidence,
+        )
+    except Exception as exc:
+        raise HTTPException(500, f"Falha ao gerar relatório PDF: {exc}") from exc
+
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )

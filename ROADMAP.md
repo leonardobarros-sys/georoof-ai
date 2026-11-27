@@ -61,7 +61,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 | **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ✅ Concluída |
 | **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ✅ Concluída |
 | **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ✅ Concluída |
-| **Etapa D5** | Cálculo de área construída, AOIs, dashboard e exportações | `0.5.0` | ⬜ Pendente |
+| **Etapa D5** | Cálculo de área construída, AOIs, dashboard e exportações | `0.5.0` | ✅ Concluída |
 | **Etapa D6** | Detecção de mudanças temporais (T1 vs T2) | `0.6.0` | ⬜ Pendente |
 | **Etapa D7** | Segurança, autenticação, storage escalável e produção | `1.0.0` | ⬜ Pendente |
 
@@ -199,30 +199,30 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 ---
 
 ## Etapa D5 — Cálculo de Área Construída, AOIs e Exportação (`v0.5.0`)
-**Status:** ⬜ Pendente
+**Status:** ✅ Concluída
 **Objetivo:** Transformar os polígonos detectados em métricas confiáveis de área construída (m² / ha) por projeto, imagem ou zona de interesse, com exportação para softwares SIG e relatórios.
 
 ### Tarefas — Backend e PostGIS
-- [ ] Garantir cálculo geodésico/métrico preciso no PostGIS:
-  - [ ] Calcular `area_m2` e `perimeter_m` usando projeção métrica adequada (SRID UTM da imagem quando métrico, ou `ST_Area(geometry::geography)` como fallback preciso em WGS84).
-  - [ ] Recalcular automaticamente `area_m2` e `perimeter_m` sempre que um polígono for criado ou editado manualmente.
-- [ ] Criar tabela de **Áreas de Interesse (`aois`)** (bairros, quadras, lotes ou setores censitários):
-  - [ ] `POST /api/projects/{project_id}/aois` (desenho GeoJSON ou upload de GeoJSON/GeoPackage).
-  - [ ] `GET /api/projects/{project_id}/aois` e `DELETE /api/aois/{aoi_id}`.
-- [ ] Criar endpoints de métricas e consolidação:
-  - [ ] `GET /api/detections/{run_id}/summary` (total de telhados, área construída total em m² e hectares, área média/mediana/mínima/máxima, distribuição por faixas de tamanho, % de taxa de ocupação quando vinculada a uma AOI).
-  - [ ] `GET /api/projects/{project_id}/analytics` (visão consolidada por projeto e por AOI usando interseção espacial `ST_Intersection` / `ST_Intersects`).
-- [ ] Criar endpoints de exportação:
-  - [ ] `GET /api/detections/{run_id}/export?format=geojson`
-  - [ ] `GET /api/detections/{run_id}/export?format=csv`
-  - [ ] `GET /api/detections/{run_id}/export?format=gpkg` (GeoPackage) / `shp` (Shapefile `.zip`)
-  - [ ] `GET /api/detections/{run_id}/report.pdf` (relatório executivo com metadados da imagem, estatísticas de área e resumo por AOI).
+- [x] Garantir cálculo geodésico/métrico preciso no PostGIS:
+  - [x] Calcular `area_m2` e `perimeter_m` usando projeção métrica adequada (SRID UTM da imagem quando métrico, ou `ST_Area(geometry::geography)` como fallback preciso em WGS84).
+  - [x] Recalcular automaticamente `area_m2` e `perimeter_m` sempre que um polígono for criado ou editado manualmente.
+- [x] Criar tabela de **Áreas de Interesse (`aois`)** (bairros, quadras, lotes ou setores censitários):
+  - [x] `POST /api/projects/{project_id}/aois` (desenho GeoJSON ou upload de GeoJSON/GeoPackage).
+  - [x] `GET /api/projects/{project_id}/aois` e `DELETE /api/aois/{aoi_id}`.
+- [x] Criar endpoints de métricas e consolidação:
+  - [x] `GET /api/detections/{run_id}/summary` (total de telhados, área construída total em m² e hectares, área média/mediana/mínima/máxima, distribuição por faixas de tamanho, % de taxa de ocupação quando vinculada a uma AOI).
+  - [x] `GET /api/projects/{project_id}/analytics` (visão consolidada por projeto e por AOI usando interseção espacial `ST_Intersection` / `ST_Intersects`).
+- [x] Criar endpoints de exportação:
+  - [x] `GET /api/detections/{run_id}/export?format=geojson`
+  - [x] `GET /api/detections/{run_id}/export?format=csv`
+  - [x] `GET /api/detections/{run_id}/export?format=gpkg` (GeoPackage) / `shp` (Shapefile `.zip`)
+  - [x] `GET /api/detections/{run_id}/report.pdf` (relatório executivo com metadados da imagem, estatísticas de área e resumo por AOI).
 
 ### Tarefas — Frontend
-- [ ] Criar nova aba/seção na sidebar: **Análises e Área Construída**.
-- [ ] Exibir cartões de KPI (total de edificações, área construída total em m²/ha, área média, % ocupação da AOI) e gráficos de distribuição de áreas.
-- [ ] Permitir desenhar ou importar uma **AOI** no mapa e filtrar métricas/telhados dentro dessa área.
-- [ ] Botões de exportação direta (**GeoJSON**, **GeoPackage**, **CSV**, **PDF**).
+- [x] Criar nova aba/seção na sidebar: **Análises e Área Construída**.
+- [x] Exibir cartões de KPI (total de edificações, área construída total em m²/ha, área média, % ocupação da AOI) e gráficos de distribuição de áreas.
+- [x] Permitir desenhar ou importar uma **AOI** no mapa e filtrar métricas/telhados dentro dessa área.
+- [x] Botões de exportação direta (**GeoJSON**, **GeoPackage**, **CSV**, **PDF**).
 
 ### Critérios de Conclusão (DoD)
 - As áreas calculadas batem com geometrias de referência conhecidas (erro < 1%), os indicadores atualizam ao editar/rejeitar polígonos e os arquivos exportados abrem corretamente no QGIS e Excel.
@@ -419,6 +419,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 
 | Data | Etapa | Resumo do Avanço | Arquivos Principais | Validação |
 | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-27 | **Etapa D5 (`v0.5.0`)** | Cálculo métrico/geodésico preciso no PostGIS (`compute_metric_area_and_perimeter` usando SRID UTM da imagem dentro da área de uso ou `ST_Area(geometry::geography)` com recálculo automático em criações e edições manuais); tabela PostGIS `aois` (`MULTIPOLYGON SRID 4326` + índice `GIST`, migração Alembic `0004_create_aois_table`); endpoints de AOIs (`GET/POST /api/projects/{project_id}/aois` suportando desenho GeoJSON e upload `.geojson`/`.gpkg` com reprojeção GDAL, `POST .../aois/import`, `DELETE /api/aois/{aoi_id}`); métricas e consolidação espacial (`GET /api/detections/{run_id}/summary`, `GET /api/projects/{project_id}/analytics` e filtro `aoi_id` em `/roofs` usando `ST_Intersects`/`ST_Intersection` e taxa de ocupação via `ST_Union`); exportação SIG/planilha/relatório (`GeoJSON`, `CSV` com UTF-8 BOM para Excel, `GeoPackage` com camadas `telhados`+`aoi`, `Shapefile .zip` via `ogr2ogr` e relatório executivo `PDF` em `reportlab`); nova aba **Análises e Área Construída** na sidebar (`AnalyticsDashboard.tsx`) com KPIs, gráfico de distribuição por faixa de área, gestão/importação/desenho de AOIs persistidas integradas ao `MapView`/`AoiDrawLayer` e botões diretos de exportação. | `backend/alembic/versions/0004_create_aois_table.py`, `backend/app/models/models.py`, `backend/app/schemas/schemas.py`, `backend/app/services/analytics_service.py`, `backend/app/services/export_service.py`, `backend/app/api/routes.py`, `backend/requirements.txt`, `frontend/src/components/AnalyticsDashboard.tsx`, `frontend/src/components/Sidebar.tsx`, `frontend/src/components/AoiDrawLayer.tsx`, `frontend/src/components/MapView.tsx`, `frontend/src/services/api.ts`, `frontend/src/App.tsx`, `frontend/src/styles.css` | Validado em stack Docker (`ALL_D5_TESTS_PASSED`): erro de `0,0000%` em AOIs de referência `100×100 m` (GeoJSON) e `120×80 m` (GeoPackage UTM reprojetado); recálculo imediato ao criar (`200 m²`), editar (`400 m²`) e rejeitar polígonos; integridade dos 5 arquivos exportados validada via `ogrinfo`/ZIP/CSV-BOM/`%PDF-` (incluindo relatório PDF real de Alcântara com `318` telhados e `120.643,03 m²`); `alembic upgrade head → downgrade base → upgrade head` em banco limpo e `tsc -b && vite build` em `4,90s` sem erros. |
 | 2026-11-27 | **Etapa D4 (`v0.4.3` — Modelo Semântico Brasileiro ONNX)** | Criação do pipeline isolado de treinamento GPU em `training/` (`PyTorch 2.7.1 + CUDA 12.8` nativo para Blackwell RTX 5060 `sm_120`) focado **100% no Brasil** usando o **`osmarluiz/BSB-Aerial-Dataset`** (3.400 tiles aéreos `512×512` de Brasília, classes `10–14` de edificações/casas) + script de exportação do PostGIS (`export_postgis_dataset.py`); treinamento de **`U-Net++ ResNet34`** em `512×512` (`bfloat16`, perda `BCE+Dice`, *augmentations* de cor/iluminação) e exportação automática para **`storage/models/georoof-semantic-v1.onnx`** (`99,5 MB`); integração do motor **`SemanticOnnxRoofDetector`** (`onnxruntime` CPU otimizado para o Xeon E-2436) com **fusão suave por janela 2D de Hann** (zero cortes de borda de tile) e supressão de vegetação ExG por pixel. | `training/Dockerfile`, `training/requirements.txt`, `training/download_datasets.py`, `training/export_postgis_dataset.py`, `training/train_semantic.py`, `training/README.md`, `backend/requirements.txt`, `backend/app/services/detection/semantic_onnx_detector.py`, `backend/app/services/detection/factory.py`, `backend/app/services/detection/pipeline.py`, `backend/app/core/config.py`, `backend/app/api/routes.py`, `docker-compose.yml` | Treino na **RTX 5060 8 GB** atingiu **`Val IoU = 85,33%` / `F1 = 92,08%`** (Época 13) e **`Test IoU = 84,07%` / `F1 = 91,34%`** (`P = 91,44%`, `R = 91,25%`) em 200 tiles brasileiros inéditos; validado no ortomosaico completo de Alcântara (`38.094×28.614 px`) em **54,9s em CPU** via ONNX Runtime gerando **318 polígonos/blocos edificados** (`100% ST_IsValid`, **120.643,0 m²** de cobertura de telhados, zero cortes de borda). |
 | 2026-11-27 | **Etapa D4 (`v0.4.2` — Recorte AOI & Correção de Bordas)** | Adição das ferramentas de recorte de área de análise (**AOI** por retângulo ou polígono livre via Leaflet-Geoman) diretamente no mapa e integração automática ao modal de detecção (`aoi_geojson`, com cálculo instantâneo de área e alternância entre área recortada ou imagem inteira); correção dos cortes verticais/horizontais nas bordas entre tiles aumentando `DETECTOR_TILE_OVERLAP` para `256 px`, descartando fragmentos decapitados na faixa de sobreposição interna (`seam_fragments_dropped`) e priorizando polígonos intactos sobre recortados no NMS espacial (`STRtree`). | `backend/app/core/config.py`, `backend/app/services/detection/pipeline.py`, `docker-compose.yml`, `.env.example`, `frontend/src/components/AoiDrawLayer.tsx`, `frontend/src/components/MapView.tsx`, `frontend/src/components/RoofDetectionModal.tsx`, `frontend/src/components/ProcessingQueuePanel.tsx`, `frontend/src/App.tsx` | Validado em Alcântara (`38.094×28.614 px`, 3 cm/px): teste com recorte AOI (`aoi_applied=true`) concluiu em 40,8s (`116` telhados, `14.769 m²`, `66` fragmentos cortados de borda descartados); `tsc -b && vite build` passou em 6,75s sem erros. |
 | 2026-11-27 | **Etapa D4 (`v0.4.1` — Precisão & Perfis)** | Adição de 3 perfis de análise (**Rápido** `yolov8s` `0,22 m/px`, **Balanceado** `yolov8m` `0,16 m/px` e **Alta Precisão** `yolov8m` multi-escala `0,12+0,22 m/px` + refinamento de bordas **MobileSAM** em lote por tile); filtro espectral anti-vegetação RGB (**ExG**); regularização geométrica ortogonal (**90°**) com guarda de fidelidade IoU; suporte a modelos customizados `.pt`/`.onnx` (`DETECTOR_CUSTOM_MODEL_PATH`) e tuning de threads CPU (`DETECTOR_CPU_THREADS`) para servidores Xeon; barra **Velocidade ↔ Precisão** no modal de detecção com toggles e badges de perfil na fila e no seletor de execuções. | `backend/app/services/detection/profiles.py`, `backend/app/services/detection/yolo_detector.py`, `backend/app/services/detection/factory.py`, `backend/app/services/detection/pipeline.py`, `backend/app/api/routes.py`, `backend/app/workers/tasks.py`, `frontend/src/components/RoofDetectionModal.tsx`, `frontend/src/components/ProcessingQueuePanel.tsx`, `frontend/src/components/MapView.tsx` | Benchmark em Alcântara (`38.094×28.614 px`, 3 cm/px): perfil **Balanceado** concluiu a imagem completa em 82,4s (`301` telhados, `100% ST_IsValid`, `50.605,8 m²`); perfil **Alta Precisão** (AOI central) executou multi-escala + MobileSAM (`249` bordas refinadas, `144` telhados, `100% ST_IsValid`); `tsc -b && vite build` passou em 5,86s sem erros. |

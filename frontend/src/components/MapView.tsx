@@ -21,6 +21,8 @@ import {
   X,
 } from 'lucide-react'
 import type {
+  AoiCategory,
+  AreaOfInterest,
   DetectionRun,
   FootprintPolygon,
   ImageAsset,
@@ -87,6 +89,25 @@ function FitBounds({
   return null
 }
 
+function FitAoiBounds({
+  aoi,
+  focusTrigger,
+}: {
+  aoi: AreaOfInterest | null
+  focusTrigger: number
+}) {
+  const map = useMap()
+  useEffect(() => {
+    if (!aoi || focusTrigger <= 0) return
+    const layer = L.geoJSON(aoi.geometry_geojson)
+    const bounds = layer.getBounds()
+    if (bounds.isValid()) {
+      map.fitBounds(bounds.pad(0.22), { maxZoom: 20 })
+    }
+  }, [aoi, focusTrigger, map])
+  return null
+}
+
 type MapViewProps = {
   selectedImage: ImageAsset | null
   refreshKey?: number
@@ -107,6 +128,12 @@ type MapViewProps = {
   onOpenDetectModal: () => void
   analysisAoi: FootprintPolygon | null
   onChangeAnalysisAoi: (aoi: FootprintPolygon | null) => void
+  savedAois: AreaOfInterest[]
+  selectedAoiId: string | null
+  onSelectAoi: (aoiId: string | null) => void
+  onSaveDrawnAoi: (name: string, category: AoiCategory, geometry: FootprintPolygon) => Promise<void>
+  externalAoiDrawTrigger?: number
+  aoiFocusTrigger?: number
   onCreateManualRoof: (geometry: FootprintPolygon) => Promise<void>
   onUpdateRoof: (roofId: string, payload: RoofPolygonUpdatePayload) => Promise<void>
   onDeleteRoof: (roofId: string) => Promise<void>
@@ -132,6 +159,12 @@ export function MapView({
   onOpenDetectModal,
   analysisAoi,
   onChangeAnalysisAoi,
+  savedAois,
+  selectedAoiId,
+  onSelectAoi,
+  onSaveDrawnAoi,
+  externalAoiDrawTrigger = 0,
+  aoiFocusTrigger = 0,
   onCreateManualRoof,
   onUpdateRoof,
   onDeleteRoof,
@@ -145,12 +178,47 @@ export function MapView({
   const [hideRejected, setHideRejected] = useState(false)
   const [drawMode, setDrawMode] = useState(false)
   const [aoiDrawShape, setAoiDrawShape] = useState<AoiDrawShape>(null)
+  const [showSaveAoiForm, setShowSaveAoiForm] = useState(false)
+  const [newAoiName, setNewAoiName] = useState('')
+  const [newAoiCategory, setNewAoiCategory] = useState<AoiCategory>('bairro')
+  const [savingAoi, setSavingAoi] = useState(false)
   const [rasterOpacity, setRasterOpacity] = useState(1)
   const [fitTrigger, setFitTrigger] = useState(0)
   const [tileJson, setTileJson] = useState<TileJSON | null>(null)
   const [tileLoading, setTileLoading] = useState(false)
 
   const aoiAreaM2 = useMemo(() => estimatePolygonAreaM2(analysisAoi), [analysisAoi])
+  const selectedSavedAoi = useMemo(
+    () => savedAois.find(item => item.id === selectedAoiId) ?? null,
+    [savedAois, selectedAoiId]
+  )
+
+  useEffect(() => {
+    if (externalAoiDrawTrigger > 0 && selectedImage) {
+      setDrawMode(false)
+      setAoiDrawShape('polygon')
+      setShowSaveAoiForm(true)
+    }
+  }, [externalAoiDrawTrigger, selectedImage])
+
+  useEffect(() => {
+    if (!analysisAoi) {
+      setShowSaveAoiForm(false)
+    }
+  }, [analysisAoi])
+
+  async function handleConfirmSaveAoi(e: React.FormEvent) {
+    e.preventDefault()
+    if (!analysisAoi || !newAoiName.trim()) return
+    setSavingAoi(true)
+    try {
+      await onSaveDrawnAoi(newAoiName.trim(), newAoiCategory, analysisAoi)
+      setNewAoiName('')
+      setShowSaveAoiForm(false)
+    } finally {
+      setSavingAoi(false)
+    }
+  }
 
   const completedRuns = useMemo(
     () => detections.filter(run => run.status === 'completed'),
@@ -384,6 +452,14 @@ export function MapView({
               <span>Área: {formatAreaShort(aoiAreaM2)}</span>
               <button
                 type="button"
+                className="aoi-save-chip-btn"
+                onClick={() => setShowSaveAoiForm(v => !v)}
+                title="Salvar este recorte como Área de Interesse (AOI) do projeto"
+              >
+                <Save size={11} /> Salvar AOI
+              </button>
+              <button
+                type="button"
                 className="aoi-clear-btn"
                 onClick={() => onChangeAnalysisAoi(null)}
                 title="Remover recorte de área (voltar para imagem inteira)"
@@ -392,6 +468,22 @@ export function MapView({
                 <Trash2 size={11} />
               </button>
             </span>
+          )}
+
+          {savedAois.length > 0 && (
+            <select
+              className="run-select aoi-filter-select"
+              aria-label="Filtrar telhados por Área de Interesse (AOI)"
+              value={selectedAoiId ?? ''}
+              onChange={e => onSelectAoi(e.target.value || null)}
+            >
+              <option value="">AOI: Imagem inteira</option>
+              {savedAois.map(item => (
+                <option key={item.id} value={item.id}>
+                  AOI: {item.name} ({formatAreaShort(item.area_m2)})
+                </option>
+              ))}
+            </select>
           )}
 
           <button
@@ -464,6 +556,44 @@ export function MapView({
             </button>
           )}
         </div>
+      )}
+
+      {analysisAoi && showSaveAoiForm && (
+        <form className="map-mode-banner aoi-save-banner" onSubmit={e => void handleConfirmSaveAoi(e)}>
+          <span>
+            <Save size={13} /> Salvar recorte como AOI persistida ({formatAreaShort(aoiAreaM2)}):
+          </span>
+          <div className="aoi-save-inputs">
+            <input
+              type="text"
+              placeholder="Ex.: Centro Histórico, Quadra 12"
+              value={newAoiName}
+              onChange={e => setNewAoiName(e.target.value)}
+              required
+            />
+            <select
+              value={newAoiCategory}
+              onChange={e => setNewAoiCategory(e.target.value as AoiCategory)}
+              aria-label="Categoria da AOI"
+            >
+              <option value="bairro">Bairro</option>
+              <option value="quadra">Quadra</option>
+              <option value="lote">Lote</option>
+              <option value="setor_censitario">Setor Censitário</option>
+              <option value="custom">Personalizada</option>
+            </select>
+            <button type="submit" className="primary-btn small-btn" disabled={savingAoi || !newAoiName.trim()}>
+              {savingAoi ? 'Salvando...' : 'Salvar AOI'}
+            </button>
+            <button
+              type="button"
+              className="secondary-btn small-btn"
+              onClick={() => setShowSaveAoiForm(false)}
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
       )}
 
       {aoiDrawShape && (
@@ -577,6 +707,9 @@ export function MapView({
           {selectedImage && (
             <AoiDrawLayer
               aoi={analysisAoi}
+              savedAois={savedAois}
+              selectedSavedAoiId={selectedAoiId}
+              onSelectSavedAoi={onSelectAoi}
               drawShape={aoiDrawShape}
               onAoiCreated={geometry => {
                 setAoiDrawShape(null)
@@ -624,6 +757,7 @@ export function MapView({
           )}
 
           <FitBounds image={selectedImage} fitTrigger={fitTrigger} />
+          <FitAoiBounds aoi={selectedSavedAoi} focusTrigger={aoiFocusTrigger} />
         </MapContainer>
 
         {!selectedImage && (

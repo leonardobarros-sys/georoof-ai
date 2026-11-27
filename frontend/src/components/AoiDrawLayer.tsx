@@ -3,7 +3,7 @@ import { useMap } from 'react-leaflet'
 import L from 'leaflet'
 import '@geoman-io/leaflet-geoman-free'
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css'
-import type { FootprintPolygon } from '../types'
+import type { AreaOfInterest, FootprintPolygon } from '../types'
 
 export type AoiDrawShape = 'rectangle' | 'polygon' | null
 
@@ -56,6 +56,9 @@ export function formatAreaShort(areaM2: number): string {
 
 type AoiDrawLayerProps = {
   aoi: FootprintPolygon | null
+  savedAois?: AreaOfInterest[]
+  selectedSavedAoiId?: string | null
+  onSelectSavedAoi?: (aoiId: string | null) => void
   drawShape: AoiDrawShape
   onAoiCreated: (geometry: FootprintPolygon) => void
   onDrawCancelled: () => void
@@ -63,17 +66,21 @@ type AoiDrawLayerProps = {
 
 export function AoiDrawLayer({
   aoi,
+  savedAois = [],
+  selectedSavedAoiId = null,
+  onSelectSavedAoi,
   drawShape,
   onAoiCreated,
   onDrawCancelled,
 }: AoiDrawLayerProps) {
   const map = useMap()
-  const groupRef = useRef<L.FeatureGroup | null>(null)
-  const callbacksRef = useRef({ onAoiCreated, onDrawCancelled })
+  const draftGroupRef = useRef<L.FeatureGroup | null>(null)
+  const savedGroupRef = useRef<L.FeatureGroup | null>(null)
+  const callbacksRef = useRef({ onAoiCreated, onDrawCancelled, onSelectSavedAoi })
 
   useEffect(() => {
-    callbacksRef.current = { onAoiCreated, onDrawCancelled }
-  }, [onAoiCreated, onDrawCancelled])
+    callbacksRef.current = { onAoiCreated, onDrawCancelled, onSelectSavedAoi }
+  }, [onAoiCreated, onDrawCancelled, onSelectSavedAoi])
 
   useEffect(() => {
     let pane = map.getPane('aoi-overlay')
@@ -88,19 +95,63 @@ export function AoiDrawLayer({
       // Ignore if locale key is unavailable
     }
 
-    const group = L.featureGroup().addTo(map)
-    groupRef.current = group
+    const savedGroup = L.featureGroup().addTo(map)
+    const draftGroup = L.featureGroup().addTo(map)
+    savedGroupRef.current = savedGroup
+    draftGroupRef.current = draftGroup
 
     return () => {
-      group.clearLayers()
-      map.removeLayer(group)
-      groupRef.current = null
+      savedGroup.clearLayers()
+      draftGroup.clearLayers()
+      map.removeLayer(savedGroup)
+      map.removeLayer(draftGroup)
+      savedGroupRef.current = null
+      draftGroupRef.current = null
     }
   }, [map])
 
-  // Render persisted AOI polygon on the map
+  // Render persisted project AOIs (Polygon or MultiPolygon)
   useEffect(() => {
-    const group = groupRef.current
+    const group = savedGroupRef.current
+    if (!group) return
+    group.clearLayers()
+
+    for (const item of savedAois) {
+      const isSelected = item.id === selectedSavedAoiId
+      const geoLayer = L.geoJSON(item.geometry_geojson, {
+        pane: 'aoi-overlay',
+        style: {
+          color: isSelected ? '#6d28d9' : '#64748b',
+          weight: isSelected ? 3 : 1.75,
+          opacity: isSelected ? 0.98 : 0.72,
+          dashArray: isSelected ? undefined : '6 5',
+          fillColor: isSelected ? '#8b5cf6' : '#94a3b8',
+          fillOpacity: isSelected ? 0.14 : 0.04,
+        },
+        interactive: !drawShape,
+      })
+
+      geoLayer.bindTooltip(
+        `<strong>${item.name}</strong> · ${formatAreaShort(item.area_m2)}`,
+        {
+          direction: 'top',
+          sticky: true,
+        }
+      )
+
+      if (!drawShape) {
+        geoLayer.on('click', () => {
+          callbacksRef.current.onSelectSavedAoi?.(isSelected ? null : item.id)
+        })
+      }
+
+      geoLayer.addTo(group)
+    }
+  }, [savedAois, selectedSavedAoiId, drawShape])
+
+  // Render temporary drawn AOI crop polygon on the map
+  useEffect(() => {
+    const group = draftGroupRef.current
     if (!group) return
     group.clearLayers()
 

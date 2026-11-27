@@ -22,6 +22,7 @@ class Project(Base):
     images = relationship("ImageAsset", back_populates="project", cascade="all, delete-orphan")
     jobs = relationship("ProcessingJob", back_populates="project", cascade="all, delete-orphan")
     detection_runs = relationship("DetectionRun", back_populates="project", cascade="all, delete-orphan")
+    aois = relationship("AreaOfInterest", back_populates="project", cascade="all, delete-orphan")
 
 
 class ImageAsset(Base):
@@ -126,3 +127,23 @@ class RoofPolygon(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     run = relationship("DetectionRun", back_populates="roofs")
+
+
+class AreaOfInterest(Base):
+    __tablename__ = "aois"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="custom")
+    geometry = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=False), nullable=False)
+    area_m2: Mapped[float] = mapped_column(Float, nullable=False)
+    perimeter_m: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="draw")
+    properties: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    project = relationship("Project", back_populates="aois")

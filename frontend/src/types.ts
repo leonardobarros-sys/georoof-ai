@@ -159,3 +159,135 @@ export type RoofPolygonUpdatePayload = {
   review_status?: ReviewStatus
   properties?: Record<string, unknown>
 }
+
+export type WorkspaceTab = 'workspace' | 'analytics'
+
+export type MultiFootprintGeometry = GeoJsonObject & {
+  type: 'Polygon' | 'MultiPolygon'
+  coordinates: number[][][] | number[][][][]
+}
+
+export type AoiCategory = 'bairro' | 'quadra' | 'lote' | 'setor_censitario' | 'custom'
+export type ExportFormat = 'geojson' | 'csv' | 'gpkg' | 'shp'
+
+export type AreaOfInterest = {
+  id: string
+  project_id: string
+  name: string
+  description?: string | null
+  category: AoiCategory | string
+  area_m2: number
+  area_ha: number
+  perimeter_m: number
+  source: string
+  properties: Record<string, unknown>
+  geometry_geojson: MultiFootprintGeometry
+  created_at: string
+  updated_at: string
+}
+
+export type AoiCreatePayload = {
+  name: string
+  description?: string | null
+  category?: AoiCategory
+  geometry: MultiFootprintGeometry
+  properties?: Record<string, unknown>
+}
+
+export type AreaBucket = {
+  key: string
+  label: string
+  min_m2: number
+  max_m2: number | null
+  count: number
+  total_area_m2: number
+  percentage: number
+}
+
+export type AoiSummaryRef = {
+  id: string
+  name: string
+  category: string
+  area_m2: number
+  area_ha: number
+}
+
+export type AoiBreakdownItem = {
+  aoi_id: string
+  aoi_name: string
+  category: string
+  aoi_area_m2: number
+  aoi_area_ha: number
+  roof_count: number
+  built_area_m2: number
+  built_area_ha: number
+  occupation_rate_pct: number
+  mean_roof_area_m2: number
+}
+
+export type DetectionSummary = {
+  run_id: string
+  project_id: string
+  image_id: string
+  image_filename: string
+  image_crs: string
+  resolution_meters_approx: number | null
+  acquisition_date: string | null
+  model_name: string
+  model_version: string
+  analysis_profile: string | null
+  created_at: string
+  include_rejected: boolean
+  aoi: AoiSummaryRef | null
+  total_roofs: number
+  rejected_roofs: number
+  approved_roofs: number
+  edited_roofs: number
+  unreviewed_roofs: number
+  manual_roofs: number
+  total_area_m2: number
+  total_area_ha: number
+  total_perimeter_m: number
+  mean_area_m2: number
+  median_area_m2: number
+  min_area_m2: number
+  max_area_m2: number
+  aoi_area_m2: number | null
+  aoi_area_ha: number | null
+  occupation_rate_pct: number | null
+  area_distribution: AreaBucket[]
+  aoi_breakdown: AoiBreakdownItem[]
+}
+
+export type ProjectImageAnalyticsItem = {
+  image_id: string
+  image_filename: string
+  acquisition_date: string | null
+  resolution_meters_approx: number | null
+  latest_run_id: string | null
+  model_name: string | null
+  run_created_at: string | null
+  roof_count: number
+  built_area_m2: number
+  built_area_ha: number
+  mean_area_m2: number
+}
+
+export type ProjectAnalytics = {
+  project_id: string
+  project_name: string
+  municipality: string | null
+  state: string | null
+  include_rejected: boolean
+  total_images: number
+  analyzed_images: number
+  total_aois: number
+  total_roofs: number
+  total_area_m2: number
+  total_area_ha: number
+  mean_area_m2: number
+  median_area_m2: number
+  area_distribution: AreaBucket[]
+  images: ProjectImageAnalyticsItem[]
+  aoi_breakdown: AoiBreakdownItem[]
+}
