@@ -85,11 +85,15 @@ class ProcessingJobOut(BaseModel):
 
 ReviewStatus = Literal["unreviewed", "approved", "rejected", "edited"]
 RoofSource = Literal["ai", "manual"]
+AnalysisProfile = Literal["fast", "balanced", "high_precision"]
 
 
 class DetectionRunCreate(BaseModel):
-    confidence_threshold: float = Field(default=0.35, ge=0.05, le=0.95)
+    analysis_profile: AnalysisProfile = "balanced"
+    confidence_threshold: float | None = Field(default=None, ge=0.05, le=0.95)
     min_area_m2: float = Field(default=4.0, ge=0.5, le=5000.0)
+    filter_vegetation: bool = True
+    regularize_polygons: bool = True
     aoi_geojson: dict | None = None
     force_low_resolution: bool = False
 

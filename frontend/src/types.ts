@@ -83,10 +83,14 @@ export type ProcessingJob = {
 
 export type ReviewStatus = 'unreviewed' | 'approved' | 'rejected' | 'edited'
 export type RoofSource = 'ai' | 'manual'
+export type AnalysisProfile = 'fast' | 'balanced' | 'high_precision'
 
 export type DetectionRunParams = {
+  analysis_profile?: AnalysisProfile
   confidence_threshold?: number
   min_area_m2?: number
+  filter_vegetation?: boolean
+  regularize_polygons?: boolean
   aoi_geojson?: FootprintPolygon | null
   force_low_resolution?: boolean
 }

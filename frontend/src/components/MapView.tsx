@@ -346,12 +346,22 @@ export function MapView({
               value={selectedRunId ?? ''}
               onChange={e => onSelectRun(e.target.value)}
             >
-              {completedRuns.map(run => (
-                <option key={run.id} value={run.id}>
-                  {new Date(run.created_at).toLocaleDateString('pt-BR')} · {run.total_roofs}{' '}
-                  telhados · {run.model_name}
-                </option>
-              ))}
+              {completedRuns.map(run => {
+                const profileLabel =
+                  typeof run.params?.analysis_profile_label === 'string'
+                    ? run.params.analysis_profile_label
+                    : null
+                return (
+                  <option key={run.id} value={run.id}>
+                    {new Date(run.created_at).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    {profileLabel ? ` · ${profileLabel}` : ''} · {run.total_roofs} telhados ·{' '}
+                    {run.model_name}
+                  </option>
+                )
+              })}
             </select>
           )}
 

@@ -11,6 +11,7 @@ class TileDetection:
     polygon_px: Polygon
     confidence: float
     class_name: str = "roof"
+    refined_by_sam: bool = False
 
 
 class RoofDetector(ABC):
@@ -32,7 +33,12 @@ class RoofDetector(ABC):
         """Execution device label (e.g. 'cpu', 'cuda')."""
 
     @abstractmethod
-    def detect_tile(self, rgb_tile: np.ndarray, confidence_threshold: float) -> list[TileDetection]:
+    def detect_tile(
+        self,
+        rgb_tile: np.ndarray,
+        confidence_threshold: float,
+        refine_with_sam: bool = False,
+    ) -> list[TileDetection]:
         """
         Run roof/building detection on an HxWx3 uint8 RGB numpy tile.
         Returns polygons in tile pixel coordinates (col, row).

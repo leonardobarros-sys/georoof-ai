@@ -245,17 +245,20 @@ def run_roof_detection_job(self, job_id_str: str, run_id_str: str) -> dict:
         db.commit()
 
         params = dict(run.params or job.params or {})
+        analysis_profile = str(params.get("analysis_profile") or "balanced")
         confidence_threshold = float(
             params.get("confidence_threshold", settings.detector_default_confidence)
         )
         min_area_m2 = float(params.get("min_area_m2", settings.detector_default_min_area_m2))
+        filter_vegetation = bool(params.get("filter_vegetation", True))
+        regularize_polygons = bool(params.get("regularize_polygons", True))
         aoi_geojson = params.get("aoi_geojson")
         image_id_str = str(image.id)
         run_project_id = run.project_id
         run_image_id = run.image_id
 
-        # Step 1: Load/warm up detector weights
-        detector = get_roof_detector()
+        # Step 1: Load/warm up detector weights for the selected analysis profile
+        detector = get_roof_detector(analysis_profile=analysis_profile)
         if _is_job_cancelled(db, job_id):
             run = db.get(DetectionRun, run_id)
             if run:
@@ -287,7 +290,7 @@ def run_roof_detection_job(self, job_id_str: str, run_id_str: str) -> dict:
         def _check_cancelled() -> bool:
             return _is_job_cancelled(db, job_id)
 
-        # Step 2: Execute tiled inference, vectorization, and cross-tile NMS
+        # Step 2: Execute tiled inference, vectorization, regularization, and cross-tile NMS
         detections, summary = run_tiled_roof_detection(
             image_id=image_id_str,
             raster_path=source_path,
@@ -295,6 +298,9 @@ def run_roof_detection_job(self, job_id_str: str, run_id_str: str) -> dict:
             confidence_threshold=confidence_threshold,
             min_area_m2=min_area_m2,
             aoi_geojson=aoi_geojson,
+            analysis_profile=analysis_profile,
+            filter_vegetation=filter_vegetation,
+            regularize_polygons=regularize_polygons,
             progress_callback=_on_progress,
             cancel_check=_check_cancelled,
         )

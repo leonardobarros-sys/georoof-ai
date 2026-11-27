@@ -39,6 +39,7 @@ from app.services.detection.pipeline import (
     normalize_polygon_4326,
     validate_image_resolution,
 )
+from app.services.detection.profiles import resolve_analysis_profile
 from app.workers.celery_app import celery_app
 from app.workers.tasks import recover_orphaned_jobs, run_cog_generation_job, run_roof_detection_job
 from app.core.config import settings
@@ -593,10 +594,32 @@ def trigger_roof_detection(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"AOI GeoJSON inválido: {exc}") from exc
 
+    profile = resolve_analysis_profile(params_in.analysis_profile)
+    effective_confidence = (
+        float(params_in.confidence_threshold)
+        if params_in.confidence_threshold is not None
+        else profile.default_confidence
+    )
+
+    custom_path = (settings.detector_custom_model_path or "").strip()
+    if custom_path and Path(custom_path).exists():
+        initial_model_name = settings.detector_custom_model_name
+        initial_model_version = settings.detector_custom_model_version
+    elif profile.model_tier == "balanced":
+        initial_model_name = settings.detector_medium_model_name
+        initial_model_version = settings.detector_medium_model_version
+    else:
+        initial_model_name = settings.detector_model_name
+        initial_model_version = settings.detector_model_version
+
     run_params = {
         "original_filename": item.original_filename,
-        "confidence_threshold": params_in.confidence_threshold,
+        "analysis_profile": profile.name,
+        "analysis_profile_label": profile.label,
+        "confidence_threshold": effective_confidence,
         "min_area_m2": params_in.min_area_m2,
+        "filter_vegetation": params_in.filter_vegetation,
+        "regularize_polygons": params_in.regularize_polygons,
         "aoi_geojson": params_in.aoi_geojson,
         "force_low_resolution": params_in.force_low_resolution,
         "resolution_warning": warning,
@@ -617,8 +640,8 @@ def trigger_roof_detection(
         project_id=item.project_id,
         image_id=item.id,
         job_id=job.id,
-        model_name=settings.detector_model_name,
-        model_version=settings.detector_model_version,
+        model_name=initial_model_name,
+        model_version=initial_model_version,
         params=run_params,
         status="queued",
         total_roofs=0,

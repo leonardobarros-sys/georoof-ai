@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, AlertTriangle, CheckCircle2, SlidersHorizontal, Sparkles, X } from 'lucide-react'
-import type { DetectionRunParams, ImageAsset } from '../types'
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Gauge,
+  SlidersHorizontal,
+  Sparkles,
+  Trees,
+  Square,
+  X,
+} from 'lucide-react'
+import type { AnalysisProfile, DetectionRunParams, ImageAsset } from '../types'
 
 type RoofDetectionModalProps = {
   open: boolean
@@ -10,6 +22,54 @@ type RoofDetectionModalProps = {
 }
 
 type ResolutionTier = 'ideal' | 'moderate' | 'coarse' | 'unknown'
+
+type ProfileOption = {
+  id: AnalysisProfile
+  index: number
+  label: string
+  shortHint: string
+  reliabilityPct: number
+  defaultConfidence: number
+  engineSummary: string
+  etaCpu: string
+  etaGpu: string
+}
+
+const PROFILE_OPTIONS: ProfileOption[] = [
+  {
+    id: 'fast',
+    index: 0,
+    label: 'Rápido',
+    shortHint: 'Triagem ágil',
+    reliabilityPct: 40,
+    defaultConfidence: 0.4,
+    engineSummary: 'YOLOv8s · GSD 0,22 m/px · 1 passada',
+    etaCpu: '~35–45s em CPU',
+    etaGpu: '~2s em GPU',
+  },
+  {
+    id: 'balanced',
+    index: 1,
+    label: 'Balanceado',
+    shortHint: 'Recomendado',
+    reliabilityPct: 35,
+    defaultConfidence: 0.35,
+    engineSummary: 'YOLOv8m · GSD 0,16 m/px · maior detalhamento',
+    etaCpu: '~65–95s em CPU',
+    etaGpu: '~4s em GPU',
+  },
+  {
+    id: 'high_precision',
+    index: 2,
+    label: 'Alta Precisão',
+    shortHint: 'Máxima fidelidade',
+    reliabilityPct: 28,
+    defaultConfidence: 0.28,
+    engineSummary: 'YOLOv8m · Multi-escala (0,12 + 0,22 m/px) + refinamento MobileSAM',
+    etaCpu: '~2–3 min em CPU',
+    etaGpu: '~8–10s em GPU',
+  },
+]
 
 function getResolutionTier(gsd: number | null): ResolutionTier {
   if (gsd === null || !Number.isFinite(gsd)) return 'unknown'
@@ -24,7 +84,11 @@ export function RoofDetectionModal({
   onClose,
   onStartDetection,
 }: RoofDetectionModalProps) {
-  const [confidence, setConfidence] = useState(0.35)
+  const [profileIndex, setProfileIndex] = useState(1)
+  const [filterVegetation, setFilterVegetation] = useState(true)
+  const [regularizePolygons, setRegularizePolygons] = useState(true)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [customConfidence, setCustomConfidence] = useState<number | null>(null)
   const [minAreaM2, setMinAreaM2] = useState(4)
   const [forceLowResolution, setForceLowResolution] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -32,7 +96,11 @@ export function RoofDetectionModal({
 
   useEffect(() => {
     if (!open) return
-    setConfidence(0.35)
+    setProfileIndex(1)
+    setFilterVegetation(true)
+    setRegularizePolygons(true)
+    setShowAdvanced(false)
+    setCustomConfidence(null)
     setMinAreaM2(4)
     setForceLowResolution(false)
     setSubmitting(false)
@@ -52,15 +120,22 @@ export function RoofDetectionModal({
 
   if (!open || !image) return null
 
+  const activeProfile = PROFILE_OPTIONS[profileIndex] ?? PROFILE_OPTIONS[1]
+  const effectiveConfidence = customConfidence ?? activeProfile.defaultConfidence
   const gsd = image.resolution_meters_approx
   const tier = getResolutionTier(gsd)
   const isBlockedByResolution = tier === 'coarse' && !forceLowResolution
+
+  function handleSelectProfile(idx: number) {
+    setProfileIndex(idx)
+    setCustomConfidence(null)
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (isBlockedByResolution) return
 
-    const clampedConf = Math.min(0.9, Math.max(0.1, Number(confidence)))
+    const clampedConf = Math.min(0.9, Math.max(0.1, Number(effectiveConfidence)))
     const clampedArea = Math.min(500, Math.max(1, Number(minAreaM2)))
 
     if (!Number.isFinite(clampedConf) || !Number.isFinite(clampedArea)) {
@@ -72,8 +147,11 @@ export function RoofDetectionModal({
     setLocalError('')
     try {
       await onStartDetection({
+        analysis_profile: activeProfile.id,
         confidence_threshold: Number(clampedConf.toFixed(2)),
         min_area_m2: clampedArea,
+        filter_vegetation: filterVegetation,
+        regularize_polygons: regularizePolygons,
         force_low_resolution: tier === 'coarse' ? forceLowResolution : false,
       })
       onClose()
@@ -107,7 +185,7 @@ export function RoofDetectionModal({
             </div>
             <div>
               <h2 id="roof-detection-modal-title">Detectar telhados (IA)</h2>
-              <p>Configure os parâmetros da inferência geoespacial</p>
+              <p>Equilibre velocidade e precisão da análise geoespacial</p>
             </div>
           </div>
           <button
@@ -176,47 +254,141 @@ export function RoofDetectionModal({
           </div>
 
           <div className="modal-section-label">
-            <SlidersHorizontal size={12} /> PARÂMETROS DE DETECÇÃO
+            <Gauge size={12} /> VELOCIDADE ↔ PRECISÃO DA ANÁLISE
           </div>
 
           <div className="modal-field">
             <div className="modal-field-head">
-              <label htmlFor="roof-confidence-range">Confiança mínima</label>
-              <span className="modal-value-pill">{Math.round(confidence * 100)}%</span>
+              <label htmlFor="roof-profile-range">Perfil de análise</label>
+              <span className="modal-value-pill">
+                {activeProfile.label} · conf. {Math.round(effectiveConfidence * 100)}%
+              </span>
             </div>
+
             <input
-              id="roof-confidence-range"
+              id="roof-profile-range"
               type="range"
-              min={0.1}
-              max={0.9}
-              step={0.05}
-              value={confidence}
+              min={0}
+              max={2}
+              step={1}
+              value={profileIndex}
               disabled={submitting}
-              onChange={e => setConfidence(Number(e.target.value))}
+              onChange={e => handleSelectProfile(Number(e.target.value))}
             />
-            <div className="range-scale">
-              <span>10% (mais sensível)</span>
-              <span>35% padrão</span>
-              <span>90% (mais restritivo)</span>
+
+            <div className="profile-cards" role="radiogroup" aria-label="Perfis de análise">
+              {PROFILE_OPTIONS.map(opt => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={profileIndex === opt.index}
+                  className={`profile-card ${profileIndex === opt.index ? 'active' : ''}`}
+                  disabled={submitting}
+                  onClick={() => handleSelectProfile(opt.index)}
+                >
+                  <strong>{opt.label}</strong>
+                  <span>{opt.shortHint}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="profile-details-box">
+              <div>
+                <strong>Motor:</strong> {activeProfile.engineSummary}
+              </div>
+              <div className="profile-eta-row">
+                <span>Estimativa: {activeProfile.etaCpu}</span>
+                <span>({activeProfile.etaGpu})</span>
+              </div>
             </div>
           </div>
 
-          <div className="modal-field">
-            <label htmlFor="roof-min-area-input">Área mínima do telhado (m²)</label>
-            <input
-              id="roof-min-area-input"
-              type="number"
-              min={1}
-              max={500}
-              step={1}
-              value={minAreaM2}
-              disabled={submitting}
-              onChange={e => setMinAreaM2(Number(e.target.value))}
-            />
-            <small className="field-hint">
-              Polígonos menores que este limite serão filtrados automaticamente (1 a 500 m²).
-            </small>
+          <div className="modal-toggles">
+            <label className="modal-toggle-item">
+              <input
+                type="checkbox"
+                checked={filterVegetation}
+                onChange={e => setFilterVegetation(e.target.checked)}
+                disabled={submitting}
+              />
+              <div>
+                <strong>
+                  <Trees size={13} /> Filtrar vegetação (ExG)
+                </strong>
+                <span>Descarta falsos positivos sobre copas de árvores e áreas verdes.</span>
+              </div>
+            </label>
+
+            <label className="modal-toggle-item">
+              <input
+                type="checkbox"
+                checked={regularizePolygons}
+                onChange={e => setRegularizePolygons(e.target.checked)}
+                disabled={submitting}
+              />
+              <div>
+                <strong>
+                  <Square size={13} /> Regularizar contornos (90°)
+                </strong>
+                <span>Alinha arestas dos telhados a ângulos retos com guarda de fidelidade.</span>
+              </div>
+            </label>
           </div>
+
+          <button
+            type="button"
+            className="advanced-toggle-btn"
+            onClick={() => setShowAdvanced(v => !v)}
+            disabled={submitting}
+          >
+            <SlidersHorizontal size={12} />
+            <span>Ajustes avançados (área mínima e confiança)</span>
+            {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+
+          {showAdvanced && (
+            <div className="advanced-panel">
+              <div className="modal-field">
+                <div className="modal-field-head">
+                  <label htmlFor="roof-confidence-range">Limiar de confiança manual</label>
+                  <span className="modal-value-pill">{Math.round(effectiveConfidence * 100)}%</span>
+                </div>
+                <input
+                  id="roof-confidence-range"
+                  type="range"
+                  min={0.1}
+                  max={0.9}
+                  step={0.05}
+                  value={effectiveConfidence}
+                  disabled={submitting}
+                  onChange={e => setCustomConfidence(Number(e.target.value))}
+                />
+                <div className="range-scale">
+                  <span>10% (mais sensível)</span>
+                  <span>Padrão do perfil ({activeProfile.reliabilityPct}%)</span>
+                  <span>90% (mais restritivo)</span>
+                </div>
+              </div>
+
+              <div className="modal-field">
+                <label htmlFor="roof-min-area-input">Área mínima do telhado (m²)</label>
+                <input
+                  id="roof-min-area-input"
+                  type="number"
+                  min={1}
+                  max={500}
+                  step={1}
+                  value={minAreaM2}
+                  disabled={submitting}
+                  onChange={e => setMinAreaM2(Number(e.target.value))}
+                />
+                <small className="field-hint">
+                  Polígonos menores que este limite serão filtrados automaticamente (1 a 500 m²).
+                </small>
+              </div>
+            </div>
+          )}
 
           {localError && (
             <div className="notice error modal-error">
@@ -240,7 +412,7 @@ export function RoofDetectionModal({
               disabled={submitting || isBlockedByResolution}
             >
               <Sparkles size={15} />
-              {submitting ? 'Enfileirando...' : 'Iniciar detecção'}
+              {submitting ? 'Enfileirando...' : `Iniciar (${activeProfile.label})`}
             </button>
           </div>
         </form>

@@ -13,15 +13,38 @@ class Settings(BaseSettings):
     job_max_retries: int = 2
     job_orphan_timeout_seconds: int = 900
 
-    # Roof detection AI settings (Stage D4)
+    # Roof detection AI settings (Stage D4 / v0.4.1)
     detector_engine: str = "yolo"
     detector_device: str = "auto"  # auto | cpu | cuda
+    detector_cpu_threads: int = 0  # 0 = auto (PyTorch default)
+
+    # Fast tier model (YOLOv8s)
     detector_model_name: str = "yolov8s-building-seg"
     detector_model_version: str = "keremberke-v1"
     detector_model_url: str = (
         "https://huggingface.co/keremberke/yolov8s-building-segmentation/resolve/main/best.pt"
     )
     detector_model_path: str = "/app/storage/models/yolov8s-building-seg.pt"
+
+    # Balanced / High Precision tier model (YOLOv8m)
+    detector_medium_model_name: str = "yolov8m-building-seg"
+    detector_medium_model_version: str = "keremberke-v1"
+    detector_medium_model_url: str = (
+        "https://huggingface.co/keremberke/yolov8m-building-segmentation/resolve/main/best.pt"
+    )
+    detector_medium_model_path: str = "/app/storage/models/yolov8m-building-seg.pt"
+
+    # Optional custom fine-tuned model (.pt or .onnx) — overrides fast/balanced models when set
+    detector_custom_model_path: str = ""
+    detector_custom_model_name: str = "georoof-custom-seg"
+    detector_custom_model_version: str = "custom-v1"
+
+    # Optional MobileSAM contour refiner for high_precision profile
+    detector_sam_model_path: str = "/app/storage/models/mobile_sam.pt"
+    detector_sam_model_url: str = (
+        "https://github.com/ultralytics/assets/releases/download/v8.3.0/mobile_sam.pt"
+    )
+
     detector_tile_size: int = 1024
     detector_tile_overlap: int = 128
     detector_target_gsd_m: float = 0.20

@@ -121,6 +121,9 @@ export function ProcessingQueuePanel({
                   total_roofs?: number
                   total_area_m2?: number
                   model_name?: string
+                  analysis_profile_label?: string
+                  vegetation_filtered?: number
+                  sam_refined_count?: number
                 }
               | null
 
@@ -176,11 +179,18 @@ export function ProcessingQueuePanel({
 
                 {job.status === 'completed' && summary && summary.total_roofs !== undefined && (
                   <div className="queue-subtext ok">
+                    {summary.analysis_profile_label ? `[${summary.analysis_profile_label}] ` : ''}
                     {summary.total_roofs} telhado(s) detectado(s)
                     {summary.total_area_m2 !== undefined
                       ? ` · ${Number(summary.total_area_m2).toFixed(1)} m²`
                       : ''}
-                    {summary.model_name ? ` · modelo ${summary.model_name}` : ''}
+                    {summary.model_name ? ` · ${summary.model_name}` : ''}
+                    {summary.vegetation_filtered
+                      ? ` · ${summary.vegetation_filtered} vegetação filtrada`
+                      : ''}
+                    {summary.sam_refined_count
+                      ? ` · ${summary.sam_refined_count} bordas SAM`
+                      : ''}
                   </div>
                 )}
 
