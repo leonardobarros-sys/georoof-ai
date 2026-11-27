@@ -60,7 +60,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 | **Etapa D1** | Fundação técnica, migrações, CRUD completo e modularização | `0.1.5` | ✅ Concluída |
 | **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ✅ Concluída |
 | **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ✅ Concluída |
-| **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ⬜ Pendente |
+| **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ✅ Concluída |
 | **Etapa D5** | Cálculo de área construída, AOIs, dashboard e exportações | `0.5.0` | ⬜ Pendente |
 | **Etapa D6** | Detecção de mudanças temporais (T1 vs T2) | `0.6.0` | ⬜ Pendente |
 | **Etapa D7** | Segurança, autenticação, storage escalável e produção | `1.0.0` | ⬜ Pendente |
@@ -164,34 +164,34 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 ---
 
 ## Etapa D4 — Módulo de Detecção de Telhados com IA (`v0.4.0`)
-**Status:** ⬜ Pendente
+**Status:** ✅ Concluída
 **Objetivo:** Detectar automaticamente polígonos de telhados/edificações a partir de imagens georreferenciadas de alta resolução e permitir revisão humana no mapa.
 
 ### Tarefas — Arquitetura de IA e Geoprocessamento (Backend/Worker)
-- [ ] Criar camada de abstração `backend/app/services/detection/` com interface `RoofDetector` para permitir troca/evolução de modelos sem acoplar a API:
-  - [ ] Implementar motor inicial (ex.: **YOLO-Seg** / **Mask R-CNN** / **SAM / FastSAM** ou **SegFormer** para telhados/edificações), configurável via variável de ambiente (CPU padrão + suporte opcional a GPU CUDA).
-- [ ] Implementar pré-validação de elegibilidade da imagem antes da inferência:
-  - [ ] Verificar se a resolução espacial é compatível com detecção de telhados (ex.: alertar ou bloquear imagens grosseiras como `> 1.0 m/px`, recomendando `<= 0.30 m/px`).
-- [ ] Implementar pipeline de inferência em janela deslizante (*tiled inference*):
-  - [ ] Fatiar o raster em blocos (ex.: `1024x1024 px`) com sobreposição (*overlap* de `128 px`) lendo diretamente via janelas do `rasterio` (baixo uso de RAM).
-  - [ ] Converter máscaras em polígonos georreferenciados (`rasterio.features.shapes` + `shapely`).
-  - [ ] Resolver duplicatas e recortes nas bordas entre tiles (fusão/NMS espacial por IoU).
-  - [ ] Aplicar pós-processamento geométrico: filtro de área mínima (ex.: descartar ruídos `< 4 m²`), simplificação/regularização de contornos e validação topológica (`ST_MakeValid` / `buffer(0)`).
-- [ ] Criar tabelas PostGIS (com índice espacial GIST e migração Alembic):
+- [x] Criar camada de abstração `backend/app/services/detection/` com interface `RoofDetector` para permitir troca/evolução de modelos sem acoplar a API:
+  - [x] Implementar motor inicial (ex.: **YOLO-Seg** / **Mask R-CNN** / **SAM / FastSAM** ou **SegFormer** para telhados/edificações), configurável via variável de ambiente (CPU padrão + suporte opcional a GPU CUDA).
+- [x] Implementar pré-validação de elegibilidade da imagem antes da inferência:
+  - [x] Verificar se a resolução espacial é compatível com detecção de telhados (ex.: alertar ou bloquear imagens grosseiras como `> 1.0 m/px`, recomendando `<= 0.30 m/px`).
+- [x] Implementar pipeline de inferência em janela deslizante (*tiled inference*):
+  - [x] Fatiar o raster em blocos (ex.: `1024x1024 px`) com sobreposição (*overlap* de `128 px`) lendo diretamente via janelas do `rasterio` (baixo uso de RAM).
+  - [x] Converter máscaras em polígonos georreferenciados (`rasterio.features.shapes` + `shapely`).
+  - [x] Resolver duplicatas e recortes nas bordas entre tiles (fusão/NMS espacial por IoU).
+  - [x] Aplicar pós-processamento geométrico: filtro de área mínima (ex.: descartar ruídos `< 4 m²`), simplificação/regularização de contornos e validação topológica (`ST_MakeValid` / `buffer(0)`).
+- [x] Criar tabelas PostGIS (com índice espacial GIST e migração Alembic):
   - `detection_runs` (`id`, `project_id`, `image_id`, `job_id`, `model_name`, `model_version`, `params`, `status`, `total_roofs`, `created_at`)
   - `roof_polygons` (`id`, `run_id`, `project_id`, `image_id`, `geometry` `POLYGON SRID 4326`, `confidence`, `area_m2`, `perimeter_m`, `source` (`ai` | `manual`), `review_status` (`unreviewed` | `approved` | `rejected` | `edited`), `properties` `JSONB`, `created_at`, `updated_at`).
-- [ ] Criar endpoints:
-  - [ ] `POST /api/images/{image_id}/detect-roofs` (dispara job assíncrono com parâmetros: threshold de confiança, área mínima, AOI opcional).
-  - [ ] `GET /api/images/{image_id}/detections` (lista execuções de detecção).
-  - [ ] `GET /api/detections/{run_id}/roofs` (retorna `FeatureCollection` GeoJSON, suportando filtro por `bbox` e `min_confidence`).
-  - [ ] `POST /api/detections/{run_id}/roofs` (adicionar polígono manual).
-  - [ ] `PATCH /api/roofs/{roof_id}` e `DELETE /api/roofs/{roof_id}` (aprovar, rejeitar, editar geometria e recalcular área).
+- [x] Criar endpoints:
+  - [x] `POST /api/images/{image_id}/detect-roofs` (dispara job assíncrono com parâmetros: threshold de confiança, área mínima, AOI opcional).
+  - [x] `GET /api/images/{image_id}/detections` (lista execuções de detecção).
+  - [x] `GET /api/detections/{run_id}/roofs` (retorna `FeatureCollection` GeoJSON, suportando filtro por `bbox` e `min_confidence`).
+  - [x] `POST /api/detections/{run_id}/roofs` (adicionar polígono manual).
+  - [x] `PATCH /api/roofs/{roof_id}` e `DELETE /api/roofs/{roof_id}` (aprovar, rejeitar, editar geometria e recalcular área).
 
 ### Tarefas — Frontend
-- [ ] Botão **"Detectar telhados"** na imagem selecionada (com modal de parâmetros básicos: confiança mínima e área mínima).
-- [ ] Exibir polígonos de telhados detectados sobre o GeoTIFF no mapa Leaflet, com estilização por nível de confiança / status de revisão.
-- [ ] Popup/painel lateral ao clicar em um telhado mostrando confiança, área (m²), perímetro (m) e botões rápidos (**Aprovar**, **Rejeitar**, **Excluir**).
-- [ ] Ferramenta básica de edição/desenho vetorial no mapa (ex.: `leaflet-geoman` ou `leaflet-draw`) para corrigir contornos ou cadastrar telhados perdidos pela IA.
+- [x] Botão **"Detectar telhados"** na imagem selecionada (com modal de parâmetros básicos: confiança mínima e área mínima).
+- [x] Exibir polígonos de telhados detectados sobre o GeoTIFF no mapa Leaflet, com estilização por nível de confiança / status de revisão.
+- [x] Popup/painel lateral ao clicar em um telhado mostrando confiança, área (m²), perímetro (m) e botões rápidos (**Aprovar**, **Rejeitar**, **Excluir**).
+- [x] Ferramenta básica de edição/desenho vetorial no mapa (ex.: `leaflet-geoman` ou `leaflet-draw`) para corrigir contornos ou cadastrar telhados perdidos pela IA.
 
 ### Critérios de Conclusão (DoD)
 - Executar a detecção em uma área de teste de alta resolução (ex.: recorte de Alcântara ~3 cm/px) gera polígonos válidos no PostGIS, visíveis sobre os telhados corretos no mapa e editáveis pelo usuário.
@@ -419,6 +419,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 
 | Data | Etapa | Resumo do Avanço | Arquivos Principais | Validação |
 | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-27 | **Etapa D4 (`v0.4.0`)** | Camada desacoplada de IA (`backend/app/services/detection/` com interface `RoofDetector`, motor **YOLOv8-Seg** `yolov8s-building-seg` configurável CPU/CUDA com cache em `/app/storage/models/`), pré-validação de resolução espacial (bloqueio `> 1,0 m/px`, recomendação `<= 0,30 m/px`), pipeline em janela deslizante `1024×1024` com *overlap* `128 px`, escalonamento inteligente de GSD via *overviews* COG + *skip* de bordas vazias, vetorização (`rasterio.features.shapes` + `shapely`), NMS espacial por IoU (`STRtree`) e validação topológica; tabelas PostGIS `detection_runs` e `roof_polygons` (`GIST` + migração Alembic `0003`); task Celery `georoof.roof_detection`; 6 endpoints REST (`detect-roofs`, `detections`, `roofs` GeoJSON + CRUD/edição com recálculo geodésico `ST_Area(geography)`); interface frontend com modal de detecção, camada vetorial estilizada por confiança/status, popup + painel inspetor (**Aprovar/Rejeitar/Editar/Excluir**) e desenho/edição de vértices com **Leaflet-Geoman**. | `backend/alembic/versions/0003_create_detection_tables.py`, `backend/app/services/detection/*`, `backend/app/workers/tasks.py`, `backend/app/api/routes.py`, `frontend/src/components/RoofDetectionModal.tsx`, `frontend/src/components/RoofInspectorPanel.tsx`, `frontend/src/components/RoofEditorLayer.tsx`, `frontend/src/components/MapView.tsx`, `frontend/src/App.tsx` | Validado E2E no ortomosaico real de Alcântara (`38.094×28.614 px`, 3 cm/px): **417 telhados** detectados em 58,4s em CPU (`100% ST_IsValid`, `56.664,3 m²`, índice GIST ativo); Sentinel-2 (`10 m/px`) bloqueado com HTTP `422`; CRUD manual/edição recalculou área geodésica (`100,0 m²` → `200,01 m²`, status `edited`); `alembic upgrade/downgrade/upgrade` em banco limpo e `tsc -b && vite build` sem erros. |
 | 2026-11-27 | **Etapa D3 (`v0.3.0`)** | Adição de **Redis** (`redis:7-alpine`) e serviço **Celery `worker`** no `docker-compose.yml`; modelo `ProcessingJob` (`processing_jobs`) com migração Alembic `0002_create_processing_jobs`; migração da geração de COG/overviews/máscara/preview pós-upload para task assíncrona (`georoof.cog_generation`) com retries, timeouts configuráveis e recuperação automática de jobs órfãos (`worker_ready` e startup); novos endpoints `GET /api/jobs`, `GET /api/jobs/{job_id}`, `POST /api/jobs/{job_id}/cancel` e `POST /api/images/{image_id}/prepare-cog`; painel `ProcessingQueuePanel` no frontend com progresso em tempo real, cancelamento e atualização automática de camadas via polling controlado. | `docker-compose.yml`, `.env.example`, `backend/alembic/versions/0002_create_processing_jobs.py`, `backend/app/workers/celery_app.py`, `backend/app/workers/tasks.py`, `backend/app/api/routes.py`, `frontend/src/components/ProcessingQueuePanel.tsx`, `frontend/src/App.tsx` | Validado em stack Docker completo (5 containers): healthcheck DB+Redis ok, upload assíncrono retornou HTTP 201 em 122 ms, worker Celery concluiu COG/preview em segundo plano (`progress=100%`), cancelamento (`200`/`409`), recuperação automática de job órfão e `tsc -b && vite build` sem erros. |
 | 2026-11-27 | **Etapa D2 (`v0.2.1` — Refinamento GIS)** | Remoção inteligente de fundo branco/preto externo (*collar removal*) via *trimap* 3 zonas conectado às bordas (`collar_mask.tif`, ~18 KB) com refinamento pixel-a-pixel em zoom alto (preservando telhados brancos internos) e parâmetro `trim_collar`; adição de camada transparente de rótulos de ruas (CARTO Voyager Labels em `<Pane>` acima do GeoTIFF) e toggles **Sem fundo** e **Ruas** no mapa Leaflet. | `backend/app/services/tile_service.py`, `backend/app/api/routes.py`, `frontend/src/services/api.ts`, `frontend/src/components/MapView.tsx` | Validado no ortomosaico de Alcântara (`38.094×28.614`): `collar_mask.tif` de 18,6 KB removeu 57,6% de fundo branco externo mantendo 100% de opacidade nos telhados centrais (`Z15` em 108 ms, `Z22` em 133 ms, canto branco em `204` em 58 ms); `tsc -b && vite build` sem erros. |
 | 2026-11-26 | **Etapa D2 (`v0.2.0`)** | Implementação de preparação visual COG com *overviews* (`./storage/derived/{image_id}/visual_cog.tif`) e tratamento de 16-bit/multibanda/nodata, servidor de tiles XYZ em `EPSG:3857` com seleção automática de *overview* (`overview_level`), `ETag`/`Cache-Control`/`304`/`204`, endpoints `preview.png` e `tilejson.json`, e controles completos no mapa Leaflet (sobreposição GeoTIFF, seletor de mapa base OSM/Satélite/Neutro, slider de opacidade, toggles Raster/Footprint, botão Centralizar e miniaturas de preview). | `backend/app/services/tile_service.py`, `backend/app/api/routes.py`, `backend/app/schemas/schemas.py`, `frontend/src/components/MapView.tsx`, `frontend/src/components/ImageMetadataPanel.tsx`, `frontend/src/components/ImageLibraryTable.tsx` | Validado em produção local com Sentinel-2 (`722×664`, tiles 35–45 ms), ortomosaico drone de Alcântara (`38.094×28.614`, 142 MB, Z15 em 178 ms e Z22 em 114 ms, preview em 31 ms), teste sintético 16-bit 4 bandas com nodata transparente e `tsc -b && vite build` sem erros. |

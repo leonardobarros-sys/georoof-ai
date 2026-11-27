@@ -5,10 +5,11 @@ from datetime import datetime, date, timezone
 import redis
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile, File, Form
 from fastapi.responses import FileResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
-from geoalchemy2.shape import to_shape
+from geoalchemy2.shape import from_shape, to_shape
 from app.db.session import get_db
-from app.models.models import Project, ImageAsset, ProcessingJob, utc_now
+from app.models.models import Project, ImageAsset, ProcessingJob, DetectionRun, RoofPolygon, utc_now
 from app.schemas.schemas import (
     ProjectCreate,
     ProjectUpdate,
@@ -17,6 +18,13 @@ from app.schemas.schemas import (
     ImageOut,
     TileJSONOut,
     ProcessingJobOut,
+    DetectionRunCreate,
+    DetectionRunOut,
+    DetectionTriggerOut,
+    RoofPolygonCreate,
+    RoofPolygonUpdate,
+    RoofFeatureOut,
+    RoofFeatureCollectionOut,
 )
 from app.services.raster_service import inspect_geotiff, RasterValidationError
 from app.services.tile_service import (
@@ -25,8 +33,14 @@ from app.services.tile_service import (
     make_etag,
     render_xyz_tile,
 )
+from app.services.detection.pipeline import (
+    ResolutionEligibilityError,
+    compute_geodesic_metrics,
+    normalize_polygon_4326,
+    validate_image_resolution,
+)
 from app.workers.celery_app import celery_app
-from app.workers.tasks import recover_orphaned_jobs, run_cog_generation_job
+from app.workers.tasks import recover_orphaned_jobs, run_cog_generation_job, run_roof_detection_job
 from app.core.config import settings
 
 router = APIRouter(prefix="/api")
@@ -69,6 +83,21 @@ def remove_image_files(item: ImageAsset) -> None:
         shutil.rmtree(derived_dir, ignore_errors=True)
 
 
+def effective_resolution_meters(item: ImageAsset) -> float | None:
+    if item.resolution_meters_approx is not None:
+        return item.resolution_meters_approx
+    if item.resolution_x is not None and (item.resolution_unit or "").strip().lower() in {
+        "metros",
+        "metre",
+        "meter",
+        "m",
+    }:
+        rx = abs(float(item.resolution_x))
+        ry = abs(float(item.resolution_y)) if item.resolution_y is not None else rx
+        return (rx + ry) / 2.0
+    return None
+
+
 def serialize_image(item: ImageAsset) -> dict:
     footprint = to_shape(item.footprint).__geo_interface__ if item.footprint is not None else None
     return {
@@ -87,7 +116,7 @@ def serialize_image(item: ImageAsset) -> dict:
         "dtype": item.dtype,
         "nodata_value": item.nodata_value,
         "is_cog": bool(item.is_cog),
-        "resolution_meters_approx": item.resolution_meters_approx,
+        "resolution_meters_approx": effective_resolution_meters(item),
         "acquisition_date": item.acquisition_date,
         "created_at": item.created_at,
         "footprint_geojson": footprint,
@@ -116,6 +145,104 @@ def serialize_job(job: ProcessingJob) -> dict:
         "started_at": job.started_at,
         "finished_at": job.finished_at,
     }
+
+
+def serialize_detection_run(db: Session, run: DetectionRun) -> dict:
+    rows = (
+        db.query(
+            RoofPolygon.review_status,
+            RoofPolygon.source,
+            func.count(RoofPolygon.id),
+            func.coalesce(func.sum(RoofPolygon.area_m2), 0.0),
+        )
+        .filter(RoofPolygon.run_id == run.id)
+        .group_by(RoofPolygon.review_status, RoofPolygon.source)
+        .all()
+    )
+    total_count = 0
+    approved_count = 0
+    rejected_count = 0
+    edited_count = 0
+    manual_count = 0
+    total_area_m2 = 0.0
+
+    for review_status, source, count_val, area_sum in rows:
+        cnt = int(count_val or 0)
+        area = float(area_sum or 0.0)
+        total_count += cnt
+        if review_status == "approved":
+            approved_count += cnt
+        elif review_status == "rejected":
+            rejected_count += cnt
+        elif review_status == "edited":
+            edited_count += cnt
+        if source == "manual":
+            manual_count += cnt
+        if review_status != "rejected":
+            total_area_m2 += area
+
+    effective_total = total_count if total_count > 0 or run.status == "completed" else run.total_roofs
+    return {
+        "id": run.id,
+        "project_id": run.project_id,
+        "image_id": run.image_id,
+        "job_id": run.job_id,
+        "model_name": run.model_name,
+        "model_version": run.model_version,
+        "params": run.params or {},
+        "status": run.status,
+        "total_roofs": effective_total,
+        "approved_count": approved_count,
+        "rejected_count": rejected_count,
+        "edited_count": edited_count,
+        "manual_count": manual_count,
+        "total_area_m2": round(total_area_m2, 2),
+        "created_at": run.created_at,
+    }
+
+
+def serialize_roof_feature(roof: RoofPolygon) -> dict:
+    geom_dict = to_shape(roof.geometry).__geo_interface__
+    return {
+        "type": "Feature",
+        "id": roof.id,
+        "geometry": geom_dict,
+        "properties": {
+            "id": roof.id,
+            "run_id": roof.run_id,
+            "project_id": roof.project_id,
+            "image_id": roof.image_id,
+            "confidence": roof.confidence,
+            "area_m2": round(float(roof.area_m2), 2),
+            "perimeter_m": round(float(roof.perimeter_m), 2),
+            "source": roof.source,
+            "review_status": roof.review_status,
+            "extra": roof.properties or {},
+            "created_at": roof.created_at,
+            "updated_at": roof.updated_at,
+        },
+    }
+
+
+def _compute_postgis_metrics(db: Session, polygon_4326) -> tuple[float, float]:
+    """Calculate exact geodesic area_m2 and perimeter_m in PostGIS (geography), with pyproj fallback."""
+    from sqlalchemy import text
+
+    try:
+        wkt = polygon_4326.wkt
+        row = db.execute(
+            text(
+                "SELECT "
+                "ST_Area(ST_MakeValid(ST_GeomFromText(:wkt, 4326))::geography) AS area_m2, "
+                "ST_Perimeter(ST_MakeValid(ST_GeomFromText(:wkt, 4326))::geography) AS perimeter_m"
+            ),
+            {"wkt": wkt},
+        ).fetchone()
+        if row and row[0] is not None and row[1] is not None:
+            return round(float(row[0]), 2), round(float(row[1]), 2)
+    except Exception:
+        pass
+    return compute_geodesic_metrics(polygon_4326)
 
 
 def enqueue_cog_generation(db: Session, item: ImageAsset) -> ProcessingJob:
@@ -434,6 +561,262 @@ def get_image_tile(
     )
 
 
+# ---------------------------------------------------------------------------
+# Stage D4 — Roof Detection & Vector Editing Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/images/{image_id}/detect-roofs",
+    response_model=DetectionTriggerOut,
+    status_code=202,
+)
+def trigger_roof_detection(
+    image_id: uuid.UUID,
+    payload: DetectionRunCreate | None = None,
+    db: Session = Depends(get_db),
+):
+    item, _ = _get_existing_image_and_path(image_id, db)
+    params_in = payload or DetectionRunCreate()
+
+    try:
+        warning = validate_image_resolution(
+            effective_resolution_meters(item),
+            force_low_resolution=params_in.force_low_resolution,
+        )
+    except ResolutionEligibilityError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if params_in.aoi_geojson is not None:
+        try:
+            normalize_polygon_4326(params_in.aoi_geojson)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"AOI GeoJSON inválido: {exc}") from exc
+
+    run_params = {
+        "original_filename": item.original_filename,
+        "confidence_threshold": params_in.confidence_threshold,
+        "min_area_m2": params_in.min_area_m2,
+        "aoi_geojson": params_in.aoi_geojson,
+        "force_low_resolution": params_in.force_low_resolution,
+        "resolution_warning": warning,
+    }
+
+    job = ProcessingJob(
+        project_id=item.project_id,
+        image_id=item.id,
+        job_type="roof_detection",
+        status="queued",
+        progress=0,
+        params=run_params,
+    )
+    db.add(job)
+    db.flush()
+
+    run = DetectionRun(
+        project_id=item.project_id,
+        image_id=item.id,
+        job_id=job.id,
+        model_name=settings.detector_model_name,
+        model_version=settings.detector_model_version,
+        params=run_params,
+        status="queued",
+        total_roofs=0,
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(job)
+    db.refresh(run)
+
+    try:
+        async_result = run_roof_detection_job.delay(str(job.id), str(run.id))
+        job.celery_task_id = async_result.id
+        db.commit()
+        db.refresh(job)
+    except Exception as exc:
+        job.status = "failed"
+        job.error_message = f"Não foi possível enfileirar a detecção no worker: {exc}"
+        job.finished_at = utc_now()
+        run.status = "failed"
+        db.commit()
+        db.refresh(job)
+        db.refresh(run)
+
+    return {
+        "run": serialize_detection_run(db, run),
+        "job": serialize_job(job),
+        "warning": warning,
+    }
+
+
+@router.get("/images/{image_id}/detections", response_model=list[DetectionRunOut])
+def list_image_detections(image_id: uuid.UUID, db: Session = Depends(get_db)):
+    item = db.get(ImageAsset, image_id)
+    if not item:
+        raise HTTPException(404, "Imagem não encontrada.")
+    recover_orphaned_jobs(db, mark_all_running=False)
+    runs = (
+        db.query(DetectionRun)
+        .filter(DetectionRun.image_id == image_id)
+        .order_by(DetectionRun.created_at.desc())
+        .all()
+    )
+    return [serialize_detection_run(db, run) for run in runs]
+
+
+@router.get("/detections/{run_id}/roofs", response_model=RoofFeatureCollectionOut)
+def list_detection_roofs(
+    run_id: uuid.UUID,
+    bbox: str | None = Query(default=None, description="minx,miny,maxx,maxy in EPSG:4326"),
+    min_confidence: float | None = Query(default=None, ge=0.0, le=1.0),
+    review_status: str | None = Query(default=None),
+    include_rejected: bool = Query(default=True),
+    db: Session = Depends(get_db),
+):
+    run = db.get(DetectionRun, run_id)
+    if not run:
+        raise HTTPException(404, "Execução de detecção não encontrada.")
+
+    query = db.query(RoofPolygon).filter(RoofPolygon.run_id == run_id)
+
+    if bbox:
+        parts = [p.strip() for p in bbox.split(",")]
+        if len(parts) != 4:
+            raise HTTPException(422, "Parâmetro bbox inválido. Use minx,miny,maxx,maxy.")
+        try:
+            minx, miny, maxx, maxy = (float(p) for p in parts)
+        except ValueError as exc:
+            raise HTTPException(422, "Parâmetro bbox deve conter 4 números.") from exc
+        if minx >= maxx or miny >= maxy:
+            raise HTTPException(422, "Parâmetro bbox deve satisfazer minx < maxx e miny < maxy.")
+        envelope = func.ST_MakeEnvelope(minx, miny, maxx, maxy, 4326)
+        query = query.filter(func.ST_Intersects(RoofPolygon.geometry, envelope))
+
+    if min_confidence is not None:
+        query = query.filter(
+            (RoofPolygon.source == "manual") | (RoofPolygon.confidence >= min_confidence)
+        )
+
+    if review_status:
+        query = query.filter(RoofPolygon.review_status == review_status)
+    elif not include_rejected:
+        query = query.filter(RoofPolygon.review_status != "rejected")
+
+    roofs = query.order_by(RoofPolygon.area_m2.desc()).all()
+    features = [serialize_roof_feature(roof) for roof in roofs]
+    return {
+        "type": "FeatureCollection",
+        "run_id": run.id,
+        "total_count": len(features),
+        "features": features,
+    }
+
+
+@router.post("/detections/{run_id}/roofs", response_model=RoofFeatureOut, status_code=201)
+def create_manual_roof(
+    run_id: uuid.UUID,
+    payload: RoofPolygonCreate,
+    db: Session = Depends(get_db),
+):
+    run = db.get(DetectionRun, run_id)
+    if not run:
+        raise HTTPException(404, "Execução de detecção não encontrada.")
+
+    try:
+        polygon = normalize_polygon_4326(payload.geometry)
+    except ValueError as exc:
+        raise HTTPException(422, f"Geometria do polígono inválida: {exc}") from exc
+
+    area_m2, perimeter_m = _compute_postgis_metrics(db, polygon)
+    if area_m2 <= 0.1:
+        raise HTTPException(422, "Polígono muito pequeno ou degenerado.")
+
+    roof = RoofPolygon(
+        run_id=run.id,
+        project_id=run.project_id,
+        image_id=run.image_id,
+        geometry=from_shape(polygon, srid=4326),
+        confidence=1.0,
+        area_m2=area_m2,
+        perimeter_m=perimeter_m,
+        source="manual",
+        review_status=payload.review_status,
+        properties=payload.properties or {},
+    )
+    db.add(roof)
+    db.flush()
+
+    run.total_roofs = (
+        db.query(func.count(RoofPolygon.id)).filter(RoofPolygon.run_id == run.id).scalar() or 0
+    )
+    db.commit()
+    db.refresh(roof)
+    return serialize_roof_feature(roof)
+
+
+@router.patch("/roofs/{roof_id}", response_model=RoofFeatureOut)
+def update_roof_polygon(
+    roof_id: uuid.UUID,
+    payload: RoofPolygonUpdate,
+    db: Session = Depends(get_db),
+):
+    roof = db.get(RoofPolygon, roof_id)
+    if not roof:
+        raise HTTPException(404, "Polígono de telhado não encontrado.")
+
+    fields = payload.model_fields_set
+    if "geometry" in fields and payload.geometry is not None:
+        try:
+            polygon = normalize_polygon_4326(payload.geometry)
+        except ValueError as exc:
+            raise HTTPException(422, f"Geometria do polígono inválida: {exc}") from exc
+        area_m2, perimeter_m = _compute_postgis_metrics(db, polygon)
+        if area_m2 <= 0.1:
+            raise HTTPException(422, "Polígono editado muito pequeno ou degenerado.")
+        roof.geometry = from_shape(polygon, srid=4326)
+        roof.area_m2 = area_m2
+        roof.perimeter_m = perimeter_m
+        if "review_status" not in fields:
+            roof.review_status = "edited"
+
+    if "review_status" in fields and payload.review_status is not None:
+        roof.review_status = payload.review_status
+
+    if "properties" in fields and payload.properties is not None:
+        merged = dict(roof.properties or {})
+        merged.update(payload.properties)
+        roof.properties = merged
+
+    roof.updated_at = utc_now()
+    db.commit()
+    db.refresh(roof)
+    return serialize_roof_feature(roof)
+
+
+@router.delete("/roofs/{roof_id}", status_code=204)
+def delete_roof_polygon(roof_id: uuid.UUID, db: Session = Depends(get_db)):
+    roof = db.get(RoofPolygon, roof_id)
+    if not roof:
+        raise HTTPException(404, "Polígono de telhado não encontrado.")
+
+    run_id = roof.run_id
+    db.delete(roof)
+    db.flush()
+
+    run = db.get(DetectionRun, run_id)
+    if run:
+        run.total_roofs = (
+            db.query(func.count(RoofPolygon.id)).filter(RoofPolygon.run_id == run_id).scalar() or 0
+        )
+    db.commit()
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Stage D3 — Processing Jobs Endpoints
+# ---------------------------------------------------------------------------
+
+
 @router.get("/jobs", response_model=list[ProcessingJobOut])
 def list_jobs(
     project_id: uuid.UUID | None = None,
@@ -484,6 +867,11 @@ def cancel_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
     job.status = "cancelled"
     job.finished_at = utc_now()
     job.error_message = "Cancelado pelo usuário."
+
+    related_run = db.query(DetectionRun).filter(DetectionRun.job_id == job.id).first()
+    if related_run and related_run.status in {"queued", "running"}:
+        related_run.status = "cancelled"
+
     db.commit()
     db.refresh(job)
 

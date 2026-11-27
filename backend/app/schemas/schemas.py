@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProjectCreate(BaseModel):
@@ -80,3 +81,79 @@ class ProcessingJobOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+ReviewStatus = Literal["unreviewed", "approved", "rejected", "edited"]
+RoofSource = Literal["ai", "manual"]
+
+
+class DetectionRunCreate(BaseModel):
+    confidence_threshold: float = Field(default=0.35, ge=0.05, le=0.95)
+    min_area_m2: float = Field(default=4.0, ge=0.5, le=5000.0)
+    aoi_geojson: dict | None = None
+    force_low_resolution: bool = False
+
+
+class DetectionRunOut(BaseModel):
+    id: UUID
+    project_id: UUID
+    image_id: UUID
+    job_id: UUID | None
+    model_name: str
+    model_version: str
+    params: dict
+    status: str
+    total_roofs: int
+    approved_count: int = 0
+    rejected_count: int = 0
+    edited_count: int = 0
+    manual_count: int = 0
+    total_area_m2: float = 0.0
+    created_at: datetime
+
+
+class DetectionTriggerOut(BaseModel):
+    run: DetectionRunOut
+    job: ProcessingJobOut
+    warning: str | None = None
+
+
+class RoofPolygonCreate(BaseModel):
+    geometry: dict
+    review_status: Literal["unreviewed", "approved"] = "approved"
+    properties: dict = Field(default_factory=dict)
+
+
+class RoofPolygonUpdate(BaseModel):
+    geometry: dict | None = None
+    review_status: ReviewStatus | None = None
+    properties: dict | None = None
+
+
+class RoofFeatureProperties(BaseModel):
+    id: UUID
+    run_id: UUID
+    project_id: UUID
+    image_id: UUID
+    confidence: float | None
+    area_m2: float
+    perimeter_m: float
+    source: RoofSource
+    review_status: ReviewStatus
+    extra: dict = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class RoofFeatureOut(BaseModel):
+    type: Literal["Feature"] = "Feature"
+    id: UUID
+    geometry: dict
+    properties: RoofFeatureProperties
+
+
+class RoofFeatureCollectionOut(BaseModel):
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    run_id: UUID
+    total_count: int
+    features: list[RoofFeatureOut]

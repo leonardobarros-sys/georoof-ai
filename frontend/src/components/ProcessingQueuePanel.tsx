@@ -114,7 +114,14 @@ export function ProcessingQueuePanel({
             const isActive = job.status === 'queued' || job.status === 'running'
             const duration = formatDuration(job.started_at, job.finished_at)
             const summary = job.result_summary as
-              | { minzoom?: number; maxzoom?: number; collar_detected?: string }
+              | {
+                  minzoom?: number
+                  maxzoom?: number
+                  collar_detected?: string
+                  total_roofs?: number
+                  total_area_m2?: number
+                  model_name?: string
+                }
               | null
 
             return (
@@ -167,14 +174,27 @@ export function ProcessingQueuePanel({
                   />
                 </div>
 
-                {job.status === 'completed' && summary && summary.maxzoom !== undefined && (
+                {job.status === 'completed' && summary && summary.total_roofs !== undefined && (
                   <div className="queue-subtext ok">
-                    Pirâmides prontas · Zoom Z{summary.minzoom ?? 0}–Z{summary.maxzoom}
-                    {summary.collar_detected && summary.collar_detected !== 'none'
-                      ? ` · Fundo ${summary.collar_detected === 'white' ? 'branco' : 'preto'} recortado`
+                    {summary.total_roofs} telhado(s) detectado(s)
+                    {summary.total_area_m2 !== undefined
+                      ? ` · ${Number(summary.total_area_m2).toFixed(1)} m²`
                       : ''}
+                    {summary.model_name ? ` · modelo ${summary.model_name}` : ''}
                   </div>
                 )}
+
+                {job.status === 'completed' &&
+                  summary &&
+                  summary.total_roofs === undefined &&
+                  summary.maxzoom !== undefined && (
+                    <div className="queue-subtext ok">
+                      Pirâmides prontas · Zoom Z{summary.minzoom ?? 0}–Z{summary.maxzoom}
+                      {summary.collar_detected && summary.collar_detected !== 'none'
+                        ? ` · Fundo ${summary.collar_detected === 'white' ? 'branco' : 'preto'} recortado`
+                        : ''}
+                    </div>
+                  )}
 
                 {job.error_message && (
                   <div className="queue-subtext err">{job.error_message}</div>

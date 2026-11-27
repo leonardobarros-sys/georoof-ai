@@ -6,6 +6,13 @@ import type {
   ImageUpdatePayload,
   TileJSON,
   ProcessingJob,
+  DetectionRun,
+  DetectionRunParams,
+  DetectionTriggerResponse,
+  RoofFeature,
+  RoofFeatureCollection,
+  RoofPolygonCreatePayload,
+  RoofPolygonUpdatePayload,
 } from '../types'
 
 const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
@@ -187,6 +194,98 @@ export async function triggerPrepareCog(imageId: string): Promise<ProcessingJob>
     throw new Error(await parseErrorMessage(response, 'Não foi possível enfileirar o preparo COG.'))
   }
   return (await response.json()) as ProcessingJob
+}
+
+export async function triggerRoofDetection(
+  imageId: string,
+  params: DetectionRunParams = {}
+): Promise<DetectionTriggerResponse> {
+  const response = await fetch(`${API_URL}/images/${imageId}/detect-roofs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, 'Não foi possível iniciar a detecção de telhados.')
+    )
+  }
+  return (await response.json()) as DetectionTriggerResponse
+}
+
+export async function fetchImageDetections(imageId: string): Promise<DetectionRun[]> {
+  const response = await fetch(`${API_URL}/images/${imageId}/detections`, { cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(response, 'Não foi possível carregar o histórico de detecções.')
+    )
+  }
+  return (await response.json()) as DetectionRun[]
+}
+
+export async function fetchDetectionRoofs(
+  runId: string,
+  params?: {
+    bbox?: string
+    minConfidence?: number
+    reviewStatus?: string
+    includeRejected?: boolean
+  }
+): Promise<RoofFeatureCollection> {
+  const search = new URLSearchParams()
+  if (params?.bbox) search.set('bbox', params.bbox)
+  if (params?.minConfidence !== undefined) search.set('min_confidence', String(params.minConfidence))
+  if (params?.reviewStatus) search.set('review_status', params.reviewStatus)
+  if (params?.includeRejected !== undefined) {
+    search.set('include_rejected', params.includeRejected ? 'true' : 'false')
+  }
+  const qs = search.toString()
+  const response = await fetch(`${API_URL}/detections/${runId}/roofs${qs ? `?${qs}` : ''}`, {
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível carregar os polígonos de telhados.'))
+  }
+  return (await response.json()) as RoofFeatureCollection
+}
+
+export async function createManualRoof(
+  runId: string,
+  payload: RoofPolygonCreatePayload
+): Promise<RoofFeature> {
+  const response = await fetch(`${API_URL}/detections/${runId}/roofs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao cadastrar telhado manual.'))
+  }
+  return (await response.json()) as RoofFeature
+}
+
+export async function updateRoofPolygon(
+  roofId: string,
+  payload: RoofPolygonUpdatePayload
+): Promise<RoofFeature> {
+  const response = await fetch(`${API_URL}/roofs/${roofId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao atualizar polígono de telhado.'))
+  }
+  return (await response.json()) as RoofFeature
+}
+
+export async function deleteRoofPolygon(roofId: string): Promise<void> {
+  const response = await fetch(`${API_URL}/roofs/${roofId}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Erro ao excluir polígono de telhado.'))
+  }
 }
 
 export function getImageDownloadUrl(imageId: string): string {

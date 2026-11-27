@@ -13,6 +13,24 @@ class Settings(BaseSettings):
     job_max_retries: int = 2
     job_orphan_timeout_seconds: int = 900
 
+    # Roof detection AI settings (Stage D4)
+    detector_engine: str = "yolo"
+    detector_device: str = "auto"  # auto | cpu | cuda
+    detector_model_name: str = "yolov8s-building-seg"
+    detector_model_version: str = "keremberke-v1"
+    detector_model_url: str = (
+        "https://huggingface.co/keremberke/yolov8s-building-segmentation/resolve/main/best.pt"
+    )
+    detector_model_path: str = "/app/storage/models/yolov8s-building-seg.pt"
+    detector_tile_size: int = 1024
+    detector_tile_overlap: int = 128
+    detector_target_gsd_m: float = 0.20
+    detector_max_gsd_m: float = 1.0
+    detector_recommended_gsd_m: float = 0.30
+    detector_default_confidence: float = 0.35
+    detector_default_min_area_m2: float = 4.0
+    detector_iou_nms_threshold: float = 0.35
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
@@ -22,3 +40,4 @@ class Settings(BaseSettings):
 
 settings = Settings()
 Path(settings.storage_dir).mkdir(parents=True, exist_ok=True)
+(Path(settings.storage_dir) / "models").mkdir(parents=True, exist_ok=True)

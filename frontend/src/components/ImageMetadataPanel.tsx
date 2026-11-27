@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Images, Trash2, Download, Save } from 'lucide-react'
+import { Images, Trash2, Download, Save, Sparkles } from 'lucide-react'
 import type { ImageAsset } from '../types'
 import {
   formatBytes,
@@ -13,6 +13,7 @@ type ImageMetadataPanelProps = {
   refreshKey?: number
   onUpdateAcquisitionDate: (imageId: string, acquisitionDate: string | null) => Promise<void>
   onDeleteImage: (image: ImageAsset) => Promise<void>
+  onOpenDetectModal: () => void
 }
 
 export function ImageMetadataPanel({
@@ -20,6 +21,7 @@ export function ImageMetadataPanel({
   refreshKey = 0,
   onUpdateAcquisitionDate,
   onDeleteImage,
+  onOpenDetectModal,
 }: ImageMetadataPanelProps) {
   const [dateInput, setDateInput] = useState('')
   const [savingDate, setSavingDate] = useState(false)
@@ -145,16 +147,25 @@ export function ImageMetadataPanel({
           </div>
 
           <div className="metadata-actions">
-            <a className="download-link" href={getImageDownloadUrl(selectedImage.id)}>
-              <Download size={14} /> Baixar arquivo original
-            </a>
             <button
               type="button"
-              className="danger-btn small-btn"
-              onClick={() => void onDeleteImage(selectedImage)}
+              className="primary-btn metadata-detect-btn"
+              onClick={onOpenDetectModal}
             >
-              <Trash2 size={14} /> Excluir imagem
+              <Sparkles size={15} /> Detectar telhados (IA)
             </button>
+            <div className="metadata-secondary-actions">
+              <a className="download-link" href={getImageDownloadUrl(selectedImage.id)}>
+                <Download size={14} /> Baixar arquivo original
+              </a>
+              <button
+                type="button"
+                className="danger-btn small-btn"
+                onClick={() => void onDeleteImage(selectedImage)}
+              >
+                <Trash2 size={14} /> Excluir imagem
+              </button>
+            </div>
           </div>
         </div>
       ) : (

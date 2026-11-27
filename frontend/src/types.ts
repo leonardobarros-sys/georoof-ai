@@ -80,3 +80,78 @@ export type ProcessingJob = {
   started_at: string | null
   finished_at: string | null
 }
+
+export type ReviewStatus = 'unreviewed' | 'approved' | 'rejected' | 'edited'
+export type RoofSource = 'ai' | 'manual'
+
+export type DetectionRunParams = {
+  confidence_threshold?: number
+  min_area_m2?: number
+  aoi_geojson?: FootprintPolygon | null
+  force_low_resolution?: boolean
+}
+
+export type DetectionRun = {
+  id: string
+  project_id: string
+  image_id: string
+  job_id: string | null
+  model_name: string
+  model_version: string
+  params: Record<string, unknown>
+  status: JobStatus | string
+  total_roofs: number
+  approved_count: number
+  rejected_count: number
+  edited_count: number
+  manual_count: number
+  total_area_m2: number
+  created_at: string
+}
+
+export type DetectionTriggerResponse = {
+  run: DetectionRun
+  job: ProcessingJob
+  warning: string | null
+}
+
+export type RoofFeatureProperties = {
+  id: string
+  run_id: string
+  project_id: string
+  image_id: string
+  confidence: number | null
+  area_m2: number
+  perimeter_m: number
+  source: RoofSource
+  review_status: ReviewStatus
+  extra: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export type RoofFeature = {
+  type: 'Feature'
+  id: string
+  geometry: FootprintPolygon
+  properties: RoofFeatureProperties
+}
+
+export type RoofFeatureCollection = {
+  type: 'FeatureCollection'
+  run_id: string
+  total_count: number
+  features: RoofFeature[]
+}
+
+export type RoofPolygonCreatePayload = {
+  geometry: FootprintPolygon
+  review_status?: 'unreviewed' | 'approved'
+  properties?: Record<string, unknown>
+}
+
+export type RoofPolygonUpdatePayload = {
+  geometry?: FootprintPolygon
+  review_status?: ReviewStatus
+  properties?: Record<string, unknown>
+}

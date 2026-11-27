@@ -6,6 +6,11 @@ import type {
   ProjectUpdatePayload,
   ImageAsset,
   ProcessingJob,
+  DetectionRun,
+  DetectionRunParams,
+  FootprintPolygon,
+  RoofFeature,
+  RoofPolygonUpdatePayload,
 } from './types'
 import {
   checkHealth,
@@ -19,6 +24,12 @@ import {
   deleteImage,
   fetchJobs,
   cancelJob,
+  triggerRoofDetection,
+  fetchImageDetections,
+  fetchDetectionRoofs,
+  createManualRoof,
+  updateRoofPolygon,
+  deleteRoofPolygon,
   formatBytes,
 } from './services/api'
 import { Sidebar } from './components/Sidebar'
@@ -27,6 +38,8 @@ import { ProcessingQueuePanel } from './components/ProcessingQueuePanel'
 import { MapView } from './components/MapView'
 import { ImageMetadataPanel } from './components/ImageMetadataPanel'
 import { ImageLibraryTable } from './components/ImageLibraryTable'
+import { RoofDetectionModal } from './components/RoofDetectionModal'
+import { RoofInspectorPanel } from './components/RoofInspectorPanel'
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([])
@@ -34,6 +47,14 @@ export default function App() {
   const [jobs, setJobs] = useState<ProcessingJob[]>([])
   const [selectedProject, setSelectedProject] = useState('')
   const [selectedImage, setSelectedImage] = useState<ImageAsset | null>(null)
+  const [detections, setDetections] = useState<DetectionRun[]>([])
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [roofs, setRoofs] = useState<RoofFeature[]>([])
+  const [selectedRoofId, setSelectedRoofId] = useState<string | null>(null)
+  const [detectModalOpen, setDetectModalOpen] = useState(false)
+  const [editingRoofId, setEditingRoofId] = useState<string | null>(null)
+  const [editDirty, setEditDirty] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
   const [rasterRefreshKey, setRasterRefreshKey] = useState(0)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
@@ -42,6 +63,7 @@ export default function App() {
 
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set())
   const selectedImageIdRef = useRef<string | undefined>(undefined)
+  const getEditedGeometryRef = useRef<(() => FootprintPolygon | null) | null>(null)
 
   useEffect(() => {
     selectedImageIdRef.current = selectedImage?.id
@@ -55,6 +77,14 @@ export default function App() {
   const hasActiveJobs = useMemo(
     () => jobs.some(job => job.status === 'queued' || job.status === 'running'),
     [jobs]
+  )
+  const activeRun = useMemo(
+    () => detections.find(run => run.id === selectedRunId) ?? null,
+    [detections, selectedRunId]
+  )
+  const selectedRoof = useMemo(
+    () => roofs.find(feature => feature.properties.id === selectedRoofId) ?? null,
+    [roofs, selectedRoofId]
   )
 
   const loadProjectsList = useCallback(async (preferredId?: string) => {
@@ -85,6 +115,56 @@ export default function App() {
     }
   }, [])
 
+  const loadRoofsForRun = useCallback(async (runId: string | null) => {
+    if (!runId) {
+      setRoofs([])
+      setSelectedRoofId(null)
+      setEditingRoofId(null)
+      setEditDirty(false)
+      return
+    }
+    const collection = await fetchDetectionRoofs(runId, { includeRejected: true })
+    setRoofs(collection.features)
+    setSelectedRoofId(prev =>
+      prev && collection.features.some(f => f.properties.id === prev) ? prev : null
+    )
+  }, [])
+
+  const loadDetectionsForImage = useCallback(
+    async (imageId: string | undefined, preferredRunId?: string): Promise<string | null> => {
+      if (!imageId) {
+        setDetections([])
+        setSelectedRunId(null)
+        setRoofs([])
+        setSelectedRoofId(null)
+        setEditingRoofId(null)
+        setEditDirty(false)
+        return null
+      }
+      const data = await fetchImageDetections(imageId)
+      setDetections(data)
+      const nextRun =
+        (preferredRunId ? data.find(run => run.id === preferredRunId) : undefined) ??
+        data.find(run => run.status === 'completed') ??
+        data[0] ??
+        null
+      const nextRunId = nextRun?.id ?? null
+      setSelectedRunId(nextRunId)
+      return nextRunId
+    },
+    []
+  )
+
+  const refreshDetectionCounts = useCallback(async (imageId: string | undefined) => {
+    if (!imageId) return
+    try {
+      const data = await fetchImageDetections(imageId)
+      setDetections(data)
+    } catch {
+      // Ignore transient refresh errors
+    }
+  }, [])
+
   const loadJobsList = useCallback(
     async (projectId: string) => {
       if (!projectId) {
@@ -98,17 +178,40 @@ export default function App() {
       const nowActive = new Set(
         data.filter(j => j.status === 'queued' || j.status === 'running').map(j => j.id)
       )
-      const finishedJob = data.find(
+      const finishedJobs = data.filter(
         j => prevActiveJobIdsRef.current.has(j.id) && j.status === 'completed'
       )
       prevActiveJobIdsRef.current = nowActive
 
-      if (finishedJob) {
-        await loadImagesList(projectId, selectedImageIdRef.current)
-        setRasterRefreshKey(k => k + 1)
+      if (finishedJobs.length > 0) {
+        const finishedCog = finishedJobs.some(j => j.job_type !== 'roof_detection')
+        if (finishedCog) {
+          await loadImagesList(projectId, selectedImageIdRef.current)
+          setRasterRefreshKey(k => k + 1)
+        }
+
+        const finishedDetection = finishedJobs.find(j => j.job_type === 'roof_detection')
+        if (finishedDetection) {
+          const currentImgId = selectedImageIdRef.current
+          if (currentImgId && (!finishedDetection.image_id || finishedDetection.image_id === currentImgId)) {
+            const summary = finishedDetection.result_summary as
+              | { run_id?: string; total_roofs?: number }
+              | null
+            const summaryRunId = typeof summary?.run_id === 'string' ? summary.run_id : undefined
+            const resolvedRunId = await loadDetectionsForImage(currentImgId, summaryRunId)
+            await loadRoofsForRun(resolvedRunId)
+            if (summary && typeof summary.total_roofs === 'number') {
+              setMessage(
+                `Detecção de telhados concluída: ${summary.total_roofs} telhado(s) identificado(s).`
+              )
+            } else {
+              setMessage('Detecção de telhados concluída com sucesso.')
+            }
+          }
+        }
       }
     },
-    [loadImagesList]
+    [loadImagesList, loadDetectionsForImage, loadRoofsForRun]
   )
 
   useEffect(() => {
@@ -126,6 +229,26 @@ export default function App() {
       // Ignore transient queue polling errors
     })
   }, [selectedProject, loadImagesList, loadJobsList])
+
+  useEffect(() => {
+    setSelectedRoofId(null)
+    setEditingRoofId(null)
+    setEditDirty(false)
+    loadDetectionsForImage(selectedImage?.id).catch(() => {
+      setDetections([])
+      setSelectedRunId(null)
+      setRoofs([])
+    })
+  }, [selectedImage?.id, loadDetectionsForImage])
+
+  useEffect(() => {
+    setSelectedRoofId(null)
+    setEditingRoofId(null)
+    setEditDirty(false)
+    loadRoofsForRun(selectedRunId).catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : 'Erro ao carregar polígonos de telhados.')
+    })
+  }, [selectedRunId, loadRoofsForRun])
 
   useEffect(() => {
     if (!selectedProject) return
@@ -195,6 +318,9 @@ export default function App() {
         setImages([])
         setJobs([])
         setSelectedImage(null)
+        setDetections([])
+        setSelectedRunId(null)
+        setRoofs([])
       }
       setMessage('Projeto e arquivos associados excluídos com sucesso.')
     } catch (e: unknown) {
@@ -262,6 +388,103 @@ export default function App() {
     }
   }
 
+  async function handleStartDetection(params: DetectionRunParams) {
+    if (!selectedImage) return
+    setError('')
+    setMessage('')
+    const result = await triggerRoofDetection(selectedImage.id, params)
+    await loadDetectionsForImage(selectedImage.id, result.run.id)
+    await loadJobsList(selectedProject)
+    setMessage(
+      result.warning
+        ? `Detecção enfileirada em segundo plano. Aviso: ${result.warning}`
+        : `Detecção de telhados enfileirada para "${selectedImage.original_filename}". Acompanhe o progresso na fila.`
+    )
+  }
+
+  async function handleCreateManualRoof(geometry: FootprintPolygon) {
+    if (!selectedRunId) return
+    setError('')
+    setMessage('')
+    try {
+      const created = await createManualRoof(selectedRunId, {
+        geometry,
+        review_status: 'approved',
+      })
+      setRoofs(prev => [created, ...prev])
+      setSelectedRoofId(created.properties.id)
+      await refreshDetectionCounts(selectedImage?.id)
+      setMessage(
+        `Telhado manual cadastrado (${created.properties.area_m2.toFixed(1)} m²).`
+      )
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao cadastrar telhado manual.')
+    }
+  }
+
+  async function handleUpdateRoof(roofId: string, payload: RoofPolygonUpdatePayload) {
+    setError('')
+    setMessage('')
+    try {
+      const updated = await updateRoofPolygon(roofId, payload)
+      setRoofs(prev => prev.map(item => (item.properties.id === roofId ? updated : item)))
+      await refreshDetectionCounts(selectedImage?.id)
+      if (payload.geometry) {
+        setMessage(
+          `Contorno atualizado (${updated.properties.area_m2.toFixed(1)} m² · ${updated.properties.perimeter_m.toFixed(1)} m).`
+        )
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao atualizar telhado.')
+    }
+  }
+
+  async function handleDeleteRoof(roofId: string) {
+    setError('')
+    setMessage('')
+    try {
+      await deleteRoofPolygon(roofId)
+      setRoofs(prev => prev.filter(item => item.properties.id !== roofId))
+      if (selectedRoofId === roofId) setSelectedRoofId(null)
+      if (editingRoofId === roofId) {
+        setEditingRoofId(null)
+        setEditDirty(false)
+      }
+      await refreshDetectionCounts(selectedImage?.id)
+      setMessage('Polígono de telhado excluído com sucesso.')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao excluir telhado.')
+    }
+  }
+
+  function handleStartEditRoof(roofId: string) {
+    setSelectedRoofId(roofId)
+    setEditingRoofId(roofId)
+    setEditDirty(false)
+  }
+
+  function handleCancelEditRoof() {
+    setEditingRoofId(null)
+    setEditDirty(false)
+  }
+
+  async function handleSaveEditRoof() {
+    if (!editingRoofId) return
+    const geometry = getEditedGeometryRef.current?.()
+    if (!geometry) {
+      setError('Não foi possível ler o contorno editado do mapa.')
+      return
+    }
+    setSavingEdit(true)
+    try {
+      await handleUpdateRoof(editingRoofId, { geometry })
+      setEditingRoofId(null)
+      setEditDirty(false)
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
   return (
     <div className="app-shell">
       <Sidebar />
@@ -269,7 +492,7 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div>
-            <span className="eyebrow">PLATAFORMA / INGESTÃO</span>
+            <span className="eyebrow">PLATAFORMA / INGESTÃO & IA</span>
             <h1>Central de imagens</h1>
           </div>
           <div className="top-actions">
@@ -349,13 +572,52 @@ export default function App() {
         />
 
         <section className="content-grid">
-          <MapView selectedImage={selectedImage} refreshKey={rasterRefreshKey} />
-          <ImageMetadataPanel
+          <MapView
             selectedImage={selectedImage}
             refreshKey={rasterRefreshKey}
-            onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
-            onDeleteImage={handleDeleteImage}
+            detections={detections}
+            selectedRunId={selectedRunId}
+            onSelectRun={setSelectedRunId}
+            roofs={roofs}
+            selectedRoofId={selectedRoofId}
+            onSelectRoof={setSelectedRoofId}
+            editingRoofId={editingRoofId}
+            editDirty={editDirty}
+            savingEdit={savingEdit}
+            onStartEditRoof={handleStartEditRoof}
+            onEditDirtyChange={setEditDirty}
+            onSaveEditRoof={handleSaveEditRoof}
+            onCancelEditRoof={handleCancelEditRoof}
+            getEditedGeometryRef={getEditedGeometryRef}
+            onOpenDetectModal={() => setDetectModalOpen(true)}
+            onCreateManualRoof={handleCreateManualRoof}
+            onUpdateRoof={handleUpdateRoof}
+            onDeleteRoof={handleDeleteRoof}
           />
+
+          <div className="side-stack">
+            <RoofInspectorPanel
+              activeRun={activeRun}
+              selectedRoof={selectedRoof}
+              isEditingGeometry={editingRoofId !== null && editingRoofId === selectedRoofId}
+              editDirty={editDirty}
+              savingEdit={savingEdit}
+              onStartEditGeometry={handleStartEditRoof}
+              onSaveEditGeometry={handleSaveEditRoof}
+              onCancelEditGeometry={handleCancelEditRoof}
+              onUpdateRoof={handleUpdateRoof}
+              onDeleteRoof={handleDeleteRoof}
+              onClearSelection={() => setSelectedRoofId(null)}
+            />
+
+            <ImageMetadataPanel
+              selectedImage={selectedImage}
+              refreshKey={rasterRefreshKey}
+              onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
+              onDeleteImage={handleDeleteImage}
+              onOpenDetectModal={() => setDetectModalOpen(true)}
+            />
+          </div>
         </section>
 
         <ImageLibraryTable
@@ -365,8 +627,15 @@ export default function App() {
           onDeleteImage={handleDeleteImage}
         />
 
-        <footer>GeoRoof AI · v0.3.0 · Dados geoespaciais com rastreabilidade</footer>
+        <footer>GeoRoof AI · v0.4.0 · Dados geoespaciais com rastreabilidade</footer>
       </main>
+
+      <RoofDetectionModal
+        open={detectModalOpen}
+        image={selectedImage}
+        onClose={() => setDetectModalOpen(false)}
+        onStartDetection={handleStartDetection}
+      />
     </div>
   )
 }

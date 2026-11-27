@@ -21,6 +21,7 @@ class Project(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     images = relationship("ImageAsset", back_populates="project", cascade="all, delete-orphan")
     jobs = relationship("ProcessingJob", back_populates="project", cascade="all, delete-orphan")
+    detection_runs = relationship("DetectionRun", back_populates="project", cascade="all, delete-orphan")
 
 
 class ImageAsset(Base):
@@ -50,6 +51,7 @@ class ImageAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     project = relationship("Project", back_populates="images")
     jobs = relationship("ProcessingJob", back_populates="image", cascade="all, delete-orphan")
+    detection_runs = relationship("DetectionRun", back_populates="image", cascade="all, delete-orphan")
 
 
 class ProcessingJob(Base):
@@ -74,3 +76,53 @@ class ProcessingJob(Base):
 
     project = relationship("Project", back_populates="jobs")
     image = relationship("ImageAsset", back_populates="jobs")
+
+
+class DetectionRun(Base):
+    __tablename__ = "detection_runs"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    image_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("processing_jobs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(80), nullable=False)
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
+    total_roofs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+    project = relationship("Project", back_populates="detection_runs")
+    image = relationship("ImageAsset", back_populates="detection_runs")
+    job = relationship("ProcessingJob")
+    roofs = relationship("RoofPolygon", back_populates="run", cascade="all, delete-orphan")
+
+
+class RoofPolygon(Base):
+    __tablename__ = "roof_polygons"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("detection_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    image_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    geometry = mapped_column(Geometry("POLYGON", srid=4326, spatial_index=False), nullable=False)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    area_m2: Mapped[float] = mapped_column(Float, nullable=False)
+    perimeter_m: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="ai")
+    review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="unreviewed", index=True)
+    properties: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    run = relationship("DetectionRun", back_populates="roofs")

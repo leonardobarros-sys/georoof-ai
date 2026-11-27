@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { MapContainer, TileLayer, GeoJSON, Pane, useMap } from 'react-leaflet'
 import L, { type LatLngBoundsExpression } from 'leaflet'
 import {
@@ -8,11 +8,25 @@ import {
   EyeOff,
   Layers,
   Map as MapIcon,
+  Pencil,
+  PenTool,
+  RotateCcw,
+  Save,
   Scissors,
   Signpost,
+  Sparkles,
+  X,
 } from 'lucide-react'
-import type { ImageAsset, TileJSON } from '../types'
+import type {
+  DetectionRun,
+  FootprintPolygon,
+  ImageAsset,
+  RoofFeature,
+  RoofPolygonUpdatePayload,
+  TileJSON,
+} from '../types'
 import { fetchTileJson, getImageTileUrlTemplate } from '../services/api'
+import { RoofEditorLayer } from './RoofEditorLayer'
 
 type BasemapId = 'osm' | 'satellite' | 'neutral'
 
@@ -67,18 +81,94 @@ function FitBounds({
 type MapViewProps = {
   selectedImage: ImageAsset | null
   refreshKey?: number
+  detections: DetectionRun[]
+  selectedRunId: string | null
+  onSelectRun: (runId: string) => void
+  roofs: RoofFeature[]
+  selectedRoofId: string | null
+  onSelectRoof: (roofId: string | null) => void
+  editingRoofId: string | null
+  editDirty: boolean
+  savingEdit: boolean
+  onStartEditRoof: (roofId: string) => void
+  onEditDirtyChange: (dirty: boolean) => void
+  onSaveEditRoof: () => Promise<void>
+  onCancelEditRoof: () => void
+  getEditedGeometryRef: MutableRefObject<(() => FootprintPolygon | null) | null>
+  onOpenDetectModal: () => void
+  onCreateManualRoof: (geometry: FootprintPolygon) => Promise<void>
+  onUpdateRoof: (roofId: string, payload: RoofPolygonUpdatePayload) => Promise<void>
+  onDeleteRoof: (roofId: string) => Promise<void>
 }
 
-export function MapView({ selectedImage, refreshKey = 0 }: MapViewProps) {
+export function MapView({
+  selectedImage,
+  refreshKey = 0,
+  detections,
+  selectedRunId,
+  onSelectRun,
+  roofs,
+  selectedRoofId,
+  onSelectRoof,
+  editingRoofId,
+  editDirty,
+  savingEdit,
+  onStartEditRoof,
+  onEditDirtyChange,
+  onSaveEditRoof,
+  onCancelEditRoof,
+  getEditedGeometryRef,
+  onOpenDetectModal,
+  onCreateManualRoof,
+  onUpdateRoof,
+  onDeleteRoof,
+}: MapViewProps) {
   const [basemap, setBasemap] = useState<BasemapId>('osm')
   const [showRaster, setShowRaster] = useState(true)
   const [trimCollar, setTrimCollar] = useState(true)
   const [showLabels, setShowLabels] = useState(true)
   const [showFootprint, setShowFootprint] = useState(true)
+  const [showRoofs, setShowRoofs] = useState(true)
+  const [hideRejected, setHideRejected] = useState(false)
+  const [drawMode, setDrawMode] = useState(false)
   const [rasterOpacity, setRasterOpacity] = useState(1)
   const [fitTrigger, setFitTrigger] = useState(0)
   const [tileJson, setTileJson] = useState<TileJSON | null>(null)
   const [tileLoading, setTileLoading] = useState(false)
+
+  const completedRuns = useMemo(
+    () => detections.filter(run => run.status === 'completed'),
+    [detections]
+  )
+  const activeRun = useMemo(
+    () => detections.find(run => run.id === selectedRunId) ?? null,
+    [detections, selectedRunId]
+  )
+
+  useEffect(() => {
+    setDrawMode(false)
+  }, [selectedImage?.id, selectedRunId, editingRoofId])
+
+  useEffect(() => {
+    if (selectedRunId) {
+      setShowRoofs(true)
+    }
+  }, [selectedRunId])
+
+  function handleToggleDrawMode() {
+    if (!activeRun) return
+    if (editingRoofId) {
+      onCancelEditRoof()
+    }
+    setShowRoofs(true)
+    setDrawMode(prev => !prev)
+  }
+
+  function handleStartEdit(roofId: string) {
+    setDrawMode(false)
+    setShowRoofs(true)
+    onStartEditRoof(roofId)
+  }
 
   useEffect(() => {
     if (!selectedImage) {
@@ -223,6 +313,128 @@ export function MapView({ selectedImage, refreshKey = 0 }: MapViewProps) {
         </button>
       </div>
 
+      {selectedImage && (
+        <div
+          className="map-roof-controls"
+          role="toolbar"
+          aria-label="Controles de detecção e edição de telhados"
+        >
+          <button
+            type="button"
+            className="primary-btn small-btn"
+            onClick={onOpenDetectModal}
+            title="Configurar e executar detecção automática de telhados por IA"
+          >
+            <Sparkles size={13} /> Detectar telhados
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${showRoofs && activeRun ? 'active' : ''}`}
+            disabled={!activeRun}
+            onClick={() => setShowRoofs(v => !v)}
+            title="Mostrar ou ocultar camada vetorial de telhados"
+          >
+            {showRoofs ? <Eye size={13} /> : <EyeOff size={13} />} Telhados
+            {activeRun ? ` (${roofs.length})` : ''}
+          </button>
+
+          {completedRuns.length > 1 && (
+            <select
+              className="run-select"
+              aria-label="Selecionar execução de detecção"
+              value={selectedRunId ?? ''}
+              onChange={e => onSelectRun(e.target.value)}
+            >
+              {completedRuns.map(run => (
+                <option key={run.id} value={run.id}>
+                  {new Date(run.created_at).toLocaleDateString('pt-BR')} · {run.total_roofs}{' '}
+                  telhados · {run.model_name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            className={`toggle-pill ${hideRejected ? 'active' : ''}`}
+            disabled={!activeRun || !showRoofs}
+            onClick={() => setHideRejected(v => !v)}
+            title="Ocultar telhados marcados como rejeitados"
+          >
+            Ocultar rejeitados
+          </button>
+
+          {activeRun && (
+            <button
+              type="button"
+              className={`toggle-pill ${drawMode ? 'active-draw' : ''}`}
+              onClick={handleToggleDrawMode}
+              title="Desenhar manualmente um novo polígono de telhado no mapa"
+            >
+              {drawMode ? <X size={13} /> : <PenTool size={13} />}
+              {drawMode ? 'Cancelar desenho' : 'Desenhar telhado'}
+            </button>
+          )}
+
+          {activeRun && selectedRoofId && !editingRoofId && showRoofs && (
+            <button
+              type="button"
+              className="secondary-btn small-btn"
+              onClick={() => handleStartEdit(selectedRoofId)}
+              title="Editar os vértices do telhado selecionado"
+            >
+              <Pencil size={13} /> Editar vértices
+            </button>
+          )}
+        </div>
+      )}
+
+      {drawMode && (
+        <div className="map-mode-banner draw" role="status">
+          <span>
+            <PenTool size={13} /> Modo desenho ativo: clique no mapa para marcar os vértices do
+            telhado e dê duplo clique para finalizar.
+          </span>
+          <button
+            type="button"
+            className="secondary-btn small-btn"
+            onClick={() => setDrawMode(false)}
+          >
+            <X size={13} /> Cancelar
+          </button>
+        </div>
+      )}
+
+      {editingRoofId && (
+        <div className="map-mode-banner edit" role="status">
+          <span>
+            <Pencil size={13} />{' '}
+            {editDirty
+              ? 'Vértices alterados — salve para recalcular área e perímetro no PostGIS.'
+              : 'Modo edição de vértices ativo: arraste os pontos do polígono selecionado no mapa.'}
+          </span>
+          <div className="map-mode-actions">
+            <button
+              type="button"
+              className="primary-btn small-btn"
+              disabled={savingEdit}
+              onClick={() => void onSaveEditRoof()}
+            >
+              <Save size={13} /> {savingEdit ? 'Salvando...' : 'Salvar contorno'}
+            </button>
+            <button
+              type="button"
+              className="secondary-btn small-btn"
+              disabled={savingEdit}
+              onClick={onCancelEditRoof}
+            >
+              <RotateCcw size={13} /> Cancelar edição
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className={`map-wrap ${basemap === 'neutral' ? 'neutral-canvas' : ''}`}>
         <MapContainer
           center={[-3.9, -45.7]}
@@ -268,6 +480,25 @@ export function MapView({ selectedImage, refreshKey = 0 }: MapViewProps) {
             />
           )}
 
+          {selectedImage && activeRun && (
+            <RoofEditorLayer
+              roofs={roofs}
+              visible={showRoofs}
+              hideRejected={hideRejected}
+              selectedRoofId={selectedRoofId}
+              drawMode={drawMode}
+              editingRoofId={editingRoofId}
+              onSelectRoof={onSelectRoof}
+              onStartEditRoof={handleStartEdit}
+              onEditDirtyChange={onEditDirtyChange}
+              onDrawComplete={() => setDrawMode(false)}
+              onCreateManualRoof={onCreateManualRoof}
+              onUpdateRoof={onUpdateRoof}
+              onDeleteRoof={onDeleteRoof}
+              getEditedGeometryRef={getEditedGeometryRef}
+            />
+          )}
+
           {showLabels && (
             <Pane name="labels-overlay" style={{ zIndex: 450, pointerEvents: 'none' }}>
               <TileLayer
@@ -297,6 +528,26 @@ export function MapView({ selectedImage, refreshKey = 0 }: MapViewProps) {
           </div>
         )}
       </div>
+
+      {selectedImage && activeRun && showRoofs && roofs.length > 0 && (
+        <div className="map-legend" aria-label="Legenda dos polígonos de telhados">
+          <span className="legend-item">
+            <i className="swatch approved" /> Aprovado
+          </span>
+          <span className="legend-item">
+            <i className="swatch edited" /> Editado
+          </span>
+          <span className="legend-item">
+            <i className="swatch ai-high" /> IA Alta conf.
+          </span>
+          <span className="legend-item">
+            <i className="swatch ai-mid" /> IA Média/Baixa
+          </span>
+          <span className="legend-item">
+            <i className="swatch rejected" /> Rejeitado
+          </span>
+        </div>
+      )}
     </div>
   )
 }

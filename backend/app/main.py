@@ -11,8 +11,8 @@ from app.workers.tasks import recover_orphaned_jobs
 
 app = FastAPI(
     title="GeoRoof AI API",
-    description="API de ingestão e gestão de imagens geoespaciais do GeoRoof AI.",
-    version="0.3.0",
+    description="API de ingestão, visualização e detecção de telhados com IA do GeoRoof AI.",
+    version="0.4.0",
 )
 
 app.add_middleware(
@@ -47,4 +47,4 @@ app.include_router(router)
 
 @app.get("/")
 def root():
-    return {"name": "GeoRoof AI", "version": "0.3.0", "docs": "/docs"}
+    return {"name": "GeoRoof AI", "version": "0.4.0", "docs": "/docs"}
