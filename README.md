@@ -61,7 +61,8 @@ A pilha local sobe **5 containers**:
 
 ## Requisitos
 
-- Docker Desktop ou Docker Engine + Docker Compose v2.
+- **Docker Desktop** (Windows/macOS) ou **Docker Engine + Docker Compose v2** (Linux) em execução.
+- **Git + Git LFS** (já incluso no Git for Windows) para baixar os GeoTIFFs de exemplo em `samples/`.
 - Arquivo **GeoTIFF georreferenciado** (`.tif` / `.tiff`) com CRS definido (para detecção de telhados, recomenda-se ortomosaico aéreo/drone com `GSD <= 0,30 m/px`).
 - *(Opcional — treinamento GPU)* NVIDIA GPU + NVIDIA Container Toolkit para executar o pipeline em [`training/`](./training/README.md).
 
@@ -71,7 +72,7 @@ A pilha local sobe **5 containers**:
 
 ### Modo rápido (sem precisar abrir terminal)
 - **Windows:** dê um clique duplo em [`GeoRoof-Controle.bat`](./GeoRoof-Controle.bat) (você também pode criar um atalho dele na Área de Trabalho). O menu permite iniciar, parar, reiniciar, reconstruir após `git pull`, ver status/logs e abrir o navegador automaticamente.
-- **Linux / macOS:** execute `./georoof.sh` (ou `./georoof.sh start`, `./georoof.sh stop`, `./georoof.sh build`).
+- **Linux / macOS:** na primeira vez, dê permissão de execução com `chmod +x georoof.sh` e depois execute `./georoof.sh` (ou `./georoof.sh start`, `./georoof.sh stop`, `./georoof.sh build`).
 
 ### Via terminal (Docker Compose)
 1. Copie `.env.example` para `.env` e ajuste senhas ou variáveis desejadas:
