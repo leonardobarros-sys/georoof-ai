@@ -69,6 +69,11 @@ A pilha local sobe **5 containers**:
 
 ## Como Executar
 
+### Modo rápido (sem precisar abrir terminal)
+- **Windows:** dê um clique duplo em [`GeoRoof-Controle.bat`](./GeoRoof-Controle.bat) (você também pode criar um atalho dele na Área de Trabalho). O menu permite iniciar, parar, reiniciar, reconstruir após `git pull`, ver status/logs e abrir o navegador automaticamente.
+- **Linux / macOS:** execute `./georoof.sh` (ou `./georoof.sh start`, `./georoof.sh stop`, `./georoof.sh build`).
+
+### Via terminal (Docker Compose)
 1. Copie `.env.example` para `.env` e ajuste senhas ou variáveis desejadas:
    ```bash
    cp .env.example .env
@@ -82,6 +87,8 @@ A pilha local sobe **5 containers**:
    - **API:** http://localhost:8000
    - **Documentação Swagger (OpenAPI):** http://localhost:8000/docs
    - **Health check (PostgreSQL + Redis):** http://localhost:8000/api/health
+
+> **Imagens GeoTIFF de exemplo (`samples/`):** o repositório inclui 3 GeoTIFFs prontos para teste (Alcântara, Canadá e Santa Luzia do Tide) em [`samples/`](./samples/README.md) via **Git LFS**. Após clonar, rode `git lfs install && git lfs pull` caso os arquivos ainda estejam como ponteiros LFS.
 
 > **Nota sobre modelos de IA:** se você tiver o modelo semântico brasileiro treinado (`georoof-semantic-v1.onnx`), coloque-o em `./storage/models/georoof-semantic-v1.onnx` — com `DETECTOR_ENGINE=auto` ele é carregado automaticamente. Caso não exista, o worker faz fallback automático para o modelo `YOLOv8-Seg`. Consulte [`training/README.md`](./training/README.md) para treinar ou fazer *fine-tuning* em GPU.
 
