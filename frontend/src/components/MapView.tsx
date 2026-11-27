@@ -4,17 +4,20 @@ import L, { type LatLngBoundsExpression } from 'leaflet'
 import {
   MapPinned,
   Crosshair,
+  Crop,
   Eye,
   EyeOff,
   Layers,
   Map as MapIcon,
   Pencil,
   PenTool,
+  Pentagon,
   RotateCcw,
   Save,
   Scissors,
   Signpost,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react'
 import type {
@@ -27,6 +30,12 @@ import type {
 } from '../types'
 import { fetchTileJson, getImageTileUrlTemplate } from '../services/api'
 import { RoofEditorLayer } from './RoofEditorLayer'
+import {
+  AoiDrawLayer,
+  estimatePolygonAreaM2,
+  formatAreaShort,
+  type AoiDrawShape,
+} from './AoiDrawLayer'
 
 type BasemapId = 'osm' | 'satellite' | 'neutral'
 
@@ -96,6 +105,8 @@ type MapViewProps = {
   onCancelEditRoof: () => void
   getEditedGeometryRef: MutableRefObject<(() => FootprintPolygon | null) | null>
   onOpenDetectModal: () => void
+  analysisAoi: FootprintPolygon | null
+  onChangeAnalysisAoi: (aoi: FootprintPolygon | null) => void
   onCreateManualRoof: (geometry: FootprintPolygon) => Promise<void>
   onUpdateRoof: (roofId: string, payload: RoofPolygonUpdatePayload) => Promise<void>
   onDeleteRoof: (roofId: string) => Promise<void>
@@ -119,6 +130,8 @@ export function MapView({
   onCancelEditRoof,
   getEditedGeometryRef,
   onOpenDetectModal,
+  analysisAoi,
+  onChangeAnalysisAoi,
   onCreateManualRoof,
   onUpdateRoof,
   onDeleteRoof,
@@ -131,10 +144,13 @@ export function MapView({
   const [showRoofs, setShowRoofs] = useState(true)
   const [hideRejected, setHideRejected] = useState(false)
   const [drawMode, setDrawMode] = useState(false)
+  const [aoiDrawShape, setAoiDrawShape] = useState<AoiDrawShape>(null)
   const [rasterOpacity, setRasterOpacity] = useState(1)
   const [fitTrigger, setFitTrigger] = useState(0)
   const [tileJson, setTileJson] = useState<TileJSON | null>(null)
   const [tileLoading, setTileLoading] = useState(false)
+
+  const aoiAreaM2 = useMemo(() => estimatePolygonAreaM2(analysisAoi), [analysisAoi])
 
   const completedRuns = useMemo(
     () => detections.filter(run => run.status === 'completed'),
@@ -147,6 +163,7 @@ export function MapView({
 
   useEffect(() => {
     setDrawMode(false)
+    setAoiDrawShape(null)
   }, [selectedImage?.id, selectedRunId, editingRoofId])
 
   useEffect(() => {
@@ -160,12 +177,23 @@ export function MapView({
     if (editingRoofId) {
       onCancelEditRoof()
     }
+    setAoiDrawShape(null)
     setShowRoofs(true)
     setDrawMode(prev => !prev)
   }
 
+  function handleToggleAoiDraw(shape: 'rectangle' | 'polygon') {
+    if (!selectedImage) return
+    if (editingRoofId) {
+      onCancelEditRoof()
+    }
+    setDrawMode(false)
+    setAoiDrawShape(prev => (prev === shape ? null : shape))
+  }
+
   function handleStartEdit(roofId: string) {
     setDrawMode(false)
+    setAoiDrawShape(null)
     setShowRoofs(true)
     onStartEditRoof(roofId)
   }
@@ -323,10 +351,48 @@ export function MapView({
             type="button"
             className="primary-btn small-btn"
             onClick={onOpenDetectModal}
-            title="Configurar e executar detecção automática de telhados por IA"
+            title={
+              analysisAoi
+                ? 'Executar detecção de telhados apenas dentro da área recortada'
+                : 'Configurar e executar detecção automática de telhados por IA'
+            }
           >
-            <Sparkles size={13} /> Detectar telhados
+            <Sparkles size={13} /> {analysisAoi ? 'Detectar na área' : 'Detectar telhados'}
           </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${aoiDrawShape === 'rectangle' ? 'active-aoi' : ''}`}
+            onClick={() => handleToggleAoiDraw('rectangle')}
+            title="Recortar um retângulo no mapa para limitar onde a IA vai analisar"
+          >
+            <Crop size={13} /> {aoiDrawShape === 'rectangle' ? 'Cancelar recorte' : 'Recortar área'}
+          </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${aoiDrawShape === 'polygon' ? 'active-aoi' : ''}`}
+            onClick={() => handleToggleAoiDraw('polygon')}
+            title="Desenhar um polígono livre para limitar onde a IA vai analisar"
+          >
+            <Pentagon size={13} />{' '}
+            {aoiDrawShape === 'polygon' ? 'Cancelar polígono' : 'Polígono AOI'}
+          </button>
+
+          {analysisAoi && (
+            <span className="aoi-active-chip">
+              <span>Área: {formatAreaShort(aoiAreaM2)}</span>
+              <button
+                type="button"
+                className="aoi-clear-btn"
+                onClick={() => onChangeAnalysisAoi(null)}
+                title="Remover recorte de área (voltar para imagem inteira)"
+                aria-label="Limpar área recortada"
+              >
+                <Trash2 size={11} />
+              </button>
+            </span>
+          )}
 
           <button
             type="button"
@@ -397,6 +463,24 @@ export function MapView({
               <Pencil size={13} /> Editar vértices
             </button>
           )}
+        </div>
+      )}
+
+      {aoiDrawShape && (
+        <div className="map-mode-banner aoi" role="status">
+          <span>
+            <Crop size={13} />{' '}
+            {aoiDrawShape === 'rectangle'
+              ? 'Recorte de área (retângulo): clique em um canto e depois no canto oposto da quadra/região para analisar.'
+              : 'Recorte de área (polígono): clique para marcar os vértices da região de análise e dê duplo clique para finalizar.'}
+          </span>
+          <button
+            type="button"
+            className="secondary-btn small-btn"
+            onClick={() => setAoiDrawShape(null)}
+          >
+            <X size={13} /> Cancelar
+          </button>
         </div>
       )}
 
@@ -487,6 +571,18 @@ export function MapView({
                 fillColor: '#22c783',
                 fillOpacity: showRaster ? 0.04 : 0.18,
               }}
+            />
+          )}
+
+          {selectedImage && (
+            <AoiDrawLayer
+              aoi={analysisAoi}
+              drawShape={aoiDrawShape}
+              onAoiCreated={geometry => {
+                setAoiDrawShape(null)
+                onChangeAnalysisAoi(geometry)
+              }}
+              onDrawCancelled={() => setAoiDrawShape(null)}
             />
           )}
 

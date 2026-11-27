@@ -38,8 +38,9 @@ REGULARIZE_MAX_AREA_DRIFT = 0.20
 VEG_EXG_THRESHOLD = 0.14
 VEG_MIN_GREEN_MARGIN = 0.02
 VEG_MAX_RATIO = 0.55
-CONTAINMENT_NMS_THRESHOLD = 0.70
-SEAM_MERGE_IOU_THRESHOLD = 0.15
+CONTAINMENT_NMS_THRESHOLD = 0.65
+SEAM_MERGE_IOU_THRESHOLD = 0.06
+SEAM_EDGE_MARGIN_PX = 4.0
 
 
 class ResolutionEligibilityError(ValueError):
@@ -380,7 +381,7 @@ def _polygon_touches_interior_seam(
     grid_row_min: int,
     grid_col_max: int,
     grid_row_max: int,
-    margin_px: float = 2.0,
+    margin_px: float = SEAM_EDGE_MARGIN_PX,
 ) -> bool:
     """Return True if polygon touches an edge of the tile that borders another tile."""
     minx, miny, maxx, maxy = poly_px.bounds
@@ -395,6 +396,40 @@ def _polygon_touches_interior_seam(
     return False
 
 
+def _is_discardable_seam_fragment(
+    poly_px: Polygon,
+    col0: int,
+    row0: int,
+    tile_w: int,
+    tile_h: int,
+    grid_col_min: int,
+    grid_row_min: int,
+    grid_col_max: int,
+    grid_row_max: int,
+    overlap_px: int,
+    margin_px: float = SEAM_EDGE_MARGIN_PX,
+) -> bool:
+    """
+    Return True when a polygon is guillotined by an interior tile border AND sits entirely
+    within the overlap band covered intact by the adjacent tile. Discarding these fragments
+    eliminates straight vertical/horizontal cut artifacts along tile boundaries.
+    """
+    if overlap_px < 48:
+        return False
+    safe_band = float(overlap_px) * 0.85
+    minx, miny, maxx, maxy = poly_px.bounds
+
+    if col0 > grid_col_min and minx <= margin_px and maxx <= safe_band:
+        return True
+    if col0 + tile_w < grid_col_max and maxx >= (tile_w - margin_px) and minx >= (tile_w - safe_band):
+        return True
+    if row0 > grid_row_min and miny <= margin_px and maxy <= safe_band:
+        return True
+    if row0 + tile_h < grid_row_max and maxy >= (tile_h - margin_px) and miny >= (tile_h - safe_band):
+        return True
+    return False
+
+
 def _deduplicate_candidates(
     candidates: list[dict[str, Any]],
     iou_threshold: float,
@@ -403,7 +438,8 @@ def _deduplicate_candidates(
 ) -> list[dict[str, Any]]:
     """
     Cross-tile and multi-scale spatial deduplication / NMS using Shapely STRtree.
-    Prefers higher-confidence and higher-resolution (SAM/finer-scale) contours cleanly.
+    Strictly prioritizes intact (non-seam-clipped) contours over edge-clipped fragments
+    and merges genuine large roofs straddling a tile boundary.
     """
     if not candidates:
         return []
@@ -411,6 +447,7 @@ def _deduplicate_candidates(
     ordered = sorted(
         candidates,
         key=lambda item: (
+            0 if item.get("touches_seam") else 1,
             item["confidence"] + (0.04 if item.get("refined_by_sam") else 0.0),
             item["area_m2"],
         ),
@@ -598,6 +635,7 @@ def run_tiled_roof_detection(
     tiles_processed = 0
     tiles_skipped = 0
     vegetation_filtered = 0
+    seam_fragments_dropped = 0
     regularized_candidates = 0
     sam_refined_candidates = 0
     candidates: list[dict[str, Any]] = []
@@ -612,8 +650,10 @@ def run_tiled_roof_detection(
             "tiles_processed": tiles_processed,
             "tiles_skipped": tiles_skipped,
             "vegetation_filtered": vegetation_filtered,
+            "seam_fragments_dropped": seam_fragments_dropped,
             "regularized_count": regularized_candidates,
             "sam_refined_count": sam_refined_candidates,
+            "aoi_applied": aoi_poly_4326 is not None,
             "scales_m": [round(spec[1], 4) for spec in pass_specs],
             "effective_gsd_m": round(float(pass_specs[0][1]), 4) if pass_specs else round(native_gsd_m, 4),
             "native_gsd_m": round(float(native_gsd_m), 4),
@@ -825,6 +865,21 @@ def run_tiled_roof_detection(
 
                         if filter_vegetation and _is_vegetation_polygon(det.polygon_px, rgb_hwc, valid_mask):
                             vegetation_filtered += 1
+                            continue
+
+                        if _is_discardable_seam_fragment(
+                            det.polygon_px,
+                            col0=col0,
+                            row0=row0,
+                            tile_w=tile_w,
+                            tile_h=tile_h,
+                            grid_col_min=grid_col_min,
+                            grid_row_min=grid_row_min,
+                            grid_col_max=grid_col_max,
+                            grid_row_max=grid_row_max,
+                            overlap_px=overlap,
+                        ):
+                            seam_fragments_dropped += 1
                             continue
 
                         touches_seam = _polygon_touches_interior_seam(

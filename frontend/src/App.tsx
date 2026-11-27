@@ -51,6 +51,7 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [roofs, setRoofs] = useState<RoofFeature[]>([])
   const [selectedRoofId, setSelectedRoofId] = useState<string | null>(null)
+  const [analysisAoi, setAnalysisAoi] = useState<FootprintPolygon | null>(null)
   const [detectModalOpen, setDetectModalOpen] = useState(false)
   const [editingRoofId, setEditingRoofId] = useState<string | null>(null)
   const [editDirty, setEditDirty] = useState(false)
@@ -232,6 +233,7 @@ export default function App() {
 
   useEffect(() => {
     setSelectedRoofId(null)
+    setAnalysisAoi(null)
     setEditingRoofId(null)
     setEditDirty(false)
     loadDetectionsForImage(selectedImage?.id).catch(() => {
@@ -590,6 +592,8 @@ export default function App() {
             onCancelEditRoof={handleCancelEditRoof}
             getEditedGeometryRef={getEditedGeometryRef}
             onOpenDetectModal={() => setDetectModalOpen(true)}
+            analysisAoi={analysisAoi}
+            onChangeAnalysisAoi={setAnalysisAoi}
             onCreateManualRoof={handleCreateManualRoof}
             onUpdateRoof={handleUpdateRoof}
             onDeleteRoof={handleDeleteRoof}
@@ -633,6 +637,7 @@ export default function App() {
       <RoofDetectionModal
         open={detectModalOpen}
         image={selectedImage}
+        analysisAoi={analysisAoi}
         onClose={() => setDetectModalOpen(false)}
         onStartDetection={handleStartDetection}
       />

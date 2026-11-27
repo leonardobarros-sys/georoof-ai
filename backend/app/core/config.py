@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     )
 
     detector_tile_size: int = 1024
-    detector_tile_overlap: int = 128
+    detector_tile_overlap: int = 256
     detector_target_gsd_m: float = 0.20
     detector_max_gsd_m: float = 1.0
     detector_recommended_gsd_m: float = 0.30

@@ -124,6 +124,7 @@ export function ProcessingQueuePanel({
                   analysis_profile_label?: string
                   vegetation_filtered?: number
                   sam_refined_count?: number
+                  aoi_applied?: boolean
                 }
               | null
 
@@ -180,6 +181,7 @@ export function ProcessingQueuePanel({
                 {job.status === 'completed' && summary && summary.total_roofs !== undefined && (
                   <div className="queue-subtext ok">
                     {summary.analysis_profile_label ? `[${summary.analysis_profile_label}] ` : ''}
+                    {summary.aoi_applied ? 'Recorte AOI · ' : ''}
                     {summary.total_roofs} telhado(s) detectado(s)
                     {summary.total_area_m2 !== undefined
                       ? ` · ${Number(summary.total_area_m2).toFixed(1)} m²`

@@ -706,3 +706,14 @@
 .advanced-toggle-btn{border:1px dashed #cddce1;background:#f9fcfc;color:#4a636c;border-radius:7px;padding:8px 11px;font:600 10.5px 'DM Sans',sans-serif;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer}
 .advanced-toggle-btn:hover{background:#f1f7f8}
 .advanced-panel{display:flex;flex-direction:column;gap:12px;padding:12px;background:#f8fbfb;border:1px solid #e3ecef;border-radius:8px}
+
+.toggle-pill.active-aoi{background:#e0f2fe;border-color:#38bdf8;color:#0369a1}
+.aoi-active-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border-radius:6px;background:#e0f2fe;border:1px solid #7dd3fc;color:#0369a1;font:600 10px 'DM Sans',sans-serif}
+.aoi-clear-btn{border:0;background:transparent;color:#0369a1;width:18px;height:18px;border-radius:4px;display:inline-grid;place-items:center;cursor:pointer;padding:0}
+.aoi-clear-btn:hover{background:#bae6fd;color:#0c4a6e}
+.map-mode-banner.aoi{background:#e0f2fe;border-color:#7dd3fc;color:#0c4a6e}
+.aoi-modal-banner{display:flex;align-items:flex-start;gap:8px;margin-top:8px;padding:9px 10px;border-radius:8px;background:#e0f2fe;border:1px solid #7dd3fc;color:#0c4a6e;cursor:pointer;font-size:10px}
+.aoi-modal-banner input{margin-top:2px;accent-color:#0284c7}
+.aoi-modal-banner svg{flex-shrink:0;margin-top:1px;color:#0284c7}
+.aoi-modal-banner strong{display:block;font-size:11px;margin-bottom:2px}
+.aoi-modal-banner span{display:block;font-size:9.5px;color:#0369a1}

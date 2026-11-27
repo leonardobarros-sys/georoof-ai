@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crop,
   Gauge,
   SlidersHorizontal,
   Sparkles,
@@ -12,11 +13,13 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import type { AnalysisProfile, DetectionRunParams, ImageAsset } from '../types'
+import type { AnalysisProfile, DetectionRunParams, FootprintPolygon, ImageAsset } from '../types'
+import { estimatePolygonAreaM2, formatAreaShort } from './AoiDrawLayer'
 
 type RoofDetectionModalProps = {
   open: boolean
   image: ImageAsset | null
+  analysisAoi: FootprintPolygon | null
   onClose: () => void
   onStartDetection: (params: DetectionRunParams) => Promise<void>
 }
@@ -81,10 +84,12 @@ function getResolutionTier(gsd: number | null): ResolutionTier {
 export function RoofDetectionModal({
   open,
   image,
+  analysisAoi,
   onClose,
   onStartDetection,
 }: RoofDetectionModalProps) {
   const [profileIndex, setProfileIndex] = useState(1)
+  const [useAoi, setUseAoi] = useState(true)
   const [filterVegetation, setFilterVegetation] = useState(true)
   const [regularizePolygons, setRegularizePolygons] = useState(true)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -97,6 +102,7 @@ export function RoofDetectionModal({
   useEffect(() => {
     if (!open) return
     setProfileIndex(1)
+    setUseAoi(Boolean(analysisAoi))
     setFilterVegetation(true)
     setRegularizePolygons(true)
     setShowAdvanced(false)
@@ -105,7 +111,7 @@ export function RoofDetectionModal({
     setForceLowResolution(false)
     setSubmitting(false)
     setLocalError('')
-  }, [open, image?.id])
+  }, [open, image?.id, analysisAoi])
 
   useEffect(() => {
     if (!open) return
@@ -152,6 +158,7 @@ export function RoofDetectionModal({
         min_area_m2: clampedArea,
         filter_vegetation: filterVegetation,
         regularize_polygons: regularizePolygons,
+        aoi_geojson: analysisAoi && useAoi ? analysisAoi : null,
         force_low_resolution: tier === 'coarse' ? forceLowResolution : false,
       })
       onClose()
@@ -250,6 +257,28 @@ export function RoofDetectionModal({
                 <AlertTriangle size={15} />
                 <span>Resolução métrica não disponível nos metadados — será validada no servidor</span>
               </div>
+            )}
+
+            {analysisAoi && (
+              <label className="aoi-modal-banner">
+                <input
+                  type="checkbox"
+                  checked={useAoi}
+                  onChange={e => setUseAoi(e.target.checked)}
+                  disabled={submitting}
+                />
+                <Crop size={14} />
+                <div>
+                  <strong>
+                    Área recortada selecionada ({formatAreaShort(estimatePolygonAreaM2(analysisAoi))})
+                  </strong>
+                  <span>
+                    {useAoi
+                      ? 'A IA vai processar somente a região recortada no mapa (muito mais rápido).'
+                      : 'Desmarcado: a IA vai analisar a imagem inteira.'}
+                  </span>
+                </div>
+              </label>
             )}
           </div>
 

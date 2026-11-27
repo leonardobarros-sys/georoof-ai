@@ -15,7 +15,7 @@
 - `backend/app/workers/` — `celery_app.py` (Celery 5.4 + Redis) e `tasks.py` (`run_cog_generation_job`, `run_roof_detection_job`, `recover_orphaned_jobs`, retries e timeouts).
 - `backend/app/api/routes.py` — Rotas FastAPI de projetos, imagens, tiles/previews, fila de jobs e detecção/edição vetorial de telhados.
 - `frontend/src/services/api.ts` — Cliente HTTP tipado (`VITE_API_URL`) incluindo endpoints de jobs, detecções e CRUD vetorial de telhados.
-- `frontend/src/components/` — `Sidebar.tsx`, `ProjectSelector.tsx`, `ProcessingQueuePanel.tsx`, `MapView.tsx` (sobreposição GeoTIFF XYZ, sem fundo, rótulos Esri de ruas, camada de telhados e edição vetorial), `RoofEditorLayer.tsx` (`@geoman-io/leaflet-geoman-free`), `RoofDetectionModal.tsx`, `RoofInspectorPanel.tsx`, `ImageMetadataPanel.tsx`, `ImageLibraryTable.tsx`.
+- `frontend/src/components/` — `Sidebar.tsx`, `ProjectSelector.tsx`, `ProcessingQueuePanel.tsx`, `MapView.tsx` (sobreposição GeoTIFF XYZ, sem fundo, rótulos Esri de ruas, recorte AOI, camada de telhados e edição vetorial), `AoiDrawLayer.tsx` (desenho retângulo/polígono AOI), `RoofEditorLayer.tsx` (`@geoman-io/leaflet-geoman-free`), `RoofDetectionModal.tsx`, `RoofInspectorPanel.tsx`, `ImageMetadataPanel.tsx`, `ImageLibraryTable.tsx`.
 
 ## Endpoints Atuais (v0.4.0)
 - `GET /api/health` (PostgreSQL + Redis)

@@ -470,12 +470,7 @@ export function RoofEditorLayer({
   // Manage Geoman polygon draw mode for manual roof creation
   useEffect(() => {
     const pmMap = getMapPm(map)
-    if (!pmMap) return
-
-    if (!drawMode) {
-      pmMap.disableDraw()
-      return
-    }
+    if (!pmMap || !drawMode) return
 
     map.closePopup()
 
