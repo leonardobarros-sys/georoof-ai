@@ -58,7 +58,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 | :--- | :--- | :--- | :--- |
 | **MVP 0.1** | Ingestão de GeoTIFF, projetos e footprint no mapa | `0.1.0` | ✅ Concluída |
 | **Etapa D1** | Fundação técnica, migrações, CRUD completo e modularização | `0.1.5` | ✅ Concluída |
-| **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ⬜ Pendente |
+| **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ✅ Concluída |
 | **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ⬜ Pendente |
 | **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ⬜ Pendente |
 | **Etapa D5** | Cálculo de área construída, AOIs, dashboard e exportações | `0.5.0` | ⬜ Pendente |
@@ -114,25 +114,25 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 ---
 
 ## Etapa D2 — Visualização do GeoTIFF no Mapa (`v0.2.0`)
-**Status:** ⬜ Pendente
+**Status:** ✅ Concluída
 **Objetivo:** Permitir que o usuário enxergue a própria imagem GeoTIFF (como ortomosaicos de drone de 3 cm/px) sobreposta ao mapa Leaflet com navegação fluida em qualquer nível de zoom.
 
 ### Tarefas — Backend
-- [ ] Criar serviço de preparação visual de raster (`backend/app/services/tile_service.py`):
-  - [ ] Gerar versão otimizada **COG (*Cloud Optimized GeoTIFF*)** com *overviews* (pirâmides) em `./storage/derived/{image_id}/` (usando GDAL/rasterio ou `rio-cogeo`), preservando o arquivo original intacto.
-  - [ ] Tratar automaticamente imagens 16-bit, multibanda (>3 bandas) e transparência de `nodata` (canal alpha) para renderização RGB limpa.
-- [ ] Criar endpoint de thumbnail/preview rápido: `GET /api/images/{image_id}/preview.png`.
-- [ ] Criar servidor de **tiles XYZ** dinâmicos: `GET /api/images/{image_id}/tiles/{z}/{x}/{y}.png` (usando `rio-tiler` ou `rasterio.warp.WarpedVRT` em `EPSG:3857`) com cabeçalhos de cache (`Cache-Control` / `ETag`) e resposta vazia/transparente (204 ou PNG transparente) fora do footprint.
-- [ ] Criar endpoint `GET /api/images/{image_id}/tilejson.json` retornando bounds, minzoom, maxzoom e URL template para o Leaflet.
+- [x] Criar serviço de preparação visual de raster (`backend/app/services/tile_service.py`):
+  - [x] Gerar versão otimizada **COG (*Cloud Optimized GeoTIFF*)** com *overviews* (pirâmides) em `./storage/derived/{image_id}/` (usando GDAL/rasterio ou `rio-cogeo`), preservando o arquivo original intacto.
+  - [x] Tratar automaticamente imagens 16-bit, multibanda (>3 bandas) e transparência de `nodata` (canal alpha) para renderização RGB limpa.
+- [x] Criar endpoint de thumbnail/preview rápido: `GET /api/images/{image_id}/preview.png`.
+- [x] Criar servidor de **tiles XYZ** dinâmicos: `GET /api/images/{image_id}/tiles/{z}/{x}/{y}.png` (usando `rio-tiler` ou `rasterio.warp.WarpedVRT` em `EPSG:3857`) com cabeçalhos de cache (`Cache-Control` / `ETag`) e resposta vazia/transparente (204 ou PNG transparente) fora do footprint.
+- [x] Criar endpoint `GET /api/images/{image_id}/tilejson.json` retornando bounds, minzoom, maxzoom e URL template para o Leaflet.
 
 ### Tarefas — Frontend
-- [ ] Renderizar a imagem selecionada no Leaflet usando `TileLayer` apontando para `/api/images/{id}/tiles/{z}/{x}/{y}.png` (respeitando `bounds` e `maxNativeZoom` da imagem).
-- [ ] Adicionar controles de mapa:
-  - [ ] Seletor de **mapa base** (OpenStreetMap, Satélite ESRI/XYZ ou fundo neutro).
-  - [ ] Controle deslizante (**slider de opacidade**) do GeoTIFF (`0%` a `100%`).
-  - [ ] Alternância (toggle) para mostrar/ocultar **Footprint** e **Imagem Raster**.
-  - [ ] Botão "Centralizar na imagem" (*Fit Bounds*).
-- [ ] Exibir miniatura (*preview*) da imagem no painel de metadados e/ou na biblioteca de imagens.
+- [x] Renderizar a imagem selecionada no Leaflet usando `TileLayer` apontando para `/api/images/{id}/tiles/{z}/{x}/{y}.png` (respeitando `bounds` e `maxNativeZoom` da imagem).
+- [x] Adicionar controles de mapa:
+  - [x] Seletor de **mapa base** (OpenStreetMap, Satélite ESRI/XYZ ou fundo neutro).
+  - [x] Controle deslizante (**slider de opacidade**) do GeoTIFF (`0%` a `100%`).
+  - [x] Alternância (toggle) para mostrar/ocultar **Footprint** e **Imagem Raster**.
+  - [x] Botão "Centralizar na imagem" (*Fit Bounds*).
+- [x] Exibir miniatura (*preview*) da imagem no painel de metadados e/ou na biblioteca de imagens.
 
 ### Critérios de Conclusão (DoD)
 - Imagens pequenas (`~1 MB`, ex.: Sentinel-2) e grandes (`~140 MB+`, `38.094 x 28.614 px`, ex.: drone de Alcântara) carregam no mapa Leaflet com nitidez ao dar zoom até o nível dos telhados, sem travar a API ou o navegador.
@@ -419,5 +419,6 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 
 | Data | Etapa | Resumo do Avanço | Arquivos Principais | Validação |
 | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-26 | **Etapa D2 (`v0.2.0`)** | Implementação de preparação visual COG com *overviews* (`./storage/derived/{image_id}/visual_cog.tif`) e tratamento de 16-bit/multibanda/nodata, servidor de tiles XYZ em `EPSG:3857` com seleção automática de *overview* (`overview_level`), `ETag`/`Cache-Control`/`304`/`204`, endpoints `preview.png` e `tilejson.json`, e controles completos no mapa Leaflet (sobreposição GeoTIFF, seletor de mapa base OSM/Satélite/Neutro, slider de opacidade, toggles Raster/Footprint, botão Centralizar e miniaturas de preview). | `backend/app/services/tile_service.py`, `backend/app/api/routes.py`, `backend/app/schemas/schemas.py`, `frontend/src/components/MapView.tsx`, `frontend/src/components/ImageMetadataPanel.tsx`, `frontend/src/components/ImageLibraryTable.tsx` | Validado em produção local com Sentinel-2 (`722×664`, tiles 35–45 ms), ortomosaico drone de Alcântara (`38.094×28.614`, 142 MB, Z15 em 178 ms e Z22 em 114 ms, preview em 31 ms), teste sintético 16-bit 4 bandas com nodata transparente e `tsc -b && vite build` sem erros. |
 | 2026-11-26 | **Etapa D1 (`v0.1.5`)** | Configuração do Alembic (`0001_initial_schema`) com suporte a GeoAlchemy2, migração de `file_size_bytes` para `BigInteger`, timestamps UTC timezone-aware, extração de `dtype`/`nodata_value`/`is_cog`/`resolution_meters_approx`, suporte a `acquisition_date` no upload/PATCH, CRUD completo (`PATCH`/`DELETE`) com limpeza física de arquivos em `./storage`, padronização do `.gitignore`/`.env.example` e modularização completa do frontend React/TypeScript (`services/api.ts` + `components/`). | `backend/alembic/`, `backend/app/models/models.py`, `backend/app/services/raster_service.py`, `backend/app/api/routes.py`, `frontend/src/services/api.ts`, `frontend/src/components/*`, `frontend/src/App.tsx` | `alembic upgrade head` validado do zero e sobre banco existente; `tsc -b && vite build` sem erros; teste E2E automatizado de CRUD completo e remoção de arquivos órfãos em `/app/storage`. |
 | 2026-11-26 | Baseline (`MVP 0.1.0`) + Roadmap | Análise completa do repositório existente (`backend`, `frontend`, `database`, `docker-compose.yml`, `README.md`) e criação do roadmap oficial dividido em etapas de desenvolvimento (`D1`–`D7`) e testes (`T1`–`T6`), com protocolo operacional para agentes. | `ROADMAP.md`, `AGENTS.md` | Revisão manual contra código atual e testes manuais de ingestão com GeoTIFF Sentinel-2 (Santa Luzia do Tide - MA) e drone 3 cm/px (Alcântara - MA). |

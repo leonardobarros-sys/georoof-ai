@@ -52,3 +52,15 @@ class ImageOut(BaseModel):
     acquisition_date: datetime | None
     created_at: datetime
     footprint_geojson: dict | None = None
+
+
+class TileJSONOut(BaseModel):
+    tilejson: str
+    name: str
+    scheme: str
+    tiles: list[str]
+    bounds: list[float]
+    center: list[float]
+    minzoom: int
+    maxzoom: int
+    tile_size: int

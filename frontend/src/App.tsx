@@ -279,7 +279,7 @@ export default function App() {
           onDeleteImage={handleDeleteImage}
         />
 
-        <footer>GeoRoof AI · v0.1.5 · Dados geoespaciais com rastreabilidade</footer>
+        <footer>GeoRoof AI · v0.2.0 · Dados geoespaciais com rastreabilidade</footer>
       </main>
     </div>
   )

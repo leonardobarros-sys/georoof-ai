@@ -4,6 +4,7 @@ import type {
   ProjectUpdatePayload,
   ImageAsset,
   ImageUpdatePayload,
+  TileJSON,
 } from '../types'
 
 const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
@@ -140,6 +141,22 @@ export async function deleteImage(imageId: string): Promise<void> {
   }
 }
 
+export async function fetchTileJson(imageId: string): Promise<TileJSON> {
+  const response = await fetch(`${API_URL}/images/${imageId}/tilejson.json`)
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível carregar TileJSON da imagem.'))
+  }
+  return (await response.json()) as TileJSON
+}
+
 export function getImageDownloadUrl(imageId: string): string {
   return `${API_URL}/images/${imageId}/download`
+}
+
+export function getImagePreviewUrl(imageId: string): string {
+  return `${API_URL}/images/${imageId}/preview.png`
+}
+
+export function getImageTileUrlTemplate(imageId: string): string {
+  return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png`
 }

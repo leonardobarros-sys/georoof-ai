@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react'
 import type { ImageAsset } from '../types'
-import { formatBytes } from '../services/api'
+import { formatBytes, getImagePreviewUrl } from '../services/api'
 
 type ImageLibraryTableProps = {
   images: ImageAsset[]
@@ -47,10 +47,20 @@ export function ImageLibraryTable({
                   className={selectedImage?.id === img.id ? 'selected-row' : ''}
                 >
                   <td>
-                    <strong>{img.original_filename}</strong>
-                    <small>
-                      {img.id.slice(0, 8)} · {img.dtype ?? 'raster'}
-                    </small>
+                    <div className="table-file-cell">
+                      <img
+                        className="table-thumb"
+                        src={getImagePreviewUrl(img.id)}
+                        alt=""
+                        loading="lazy"
+                      />
+                      <div>
+                        <strong>{img.original_filename}</strong>
+                        <small>
+                          {img.id.slice(0, 8)} · {img.dtype ?? 'raster'}
+                        </small>
+                      </div>
+                    </div>
                   </td>
                   <td>
                     {img.width.toLocaleString()} × {img.height.toLocaleString()}

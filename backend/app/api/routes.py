@@ -2,7 +2,7 @@ import shutil
 import uuid
 from pathlib import Path
 from datetime import datetime, date, timezone
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from geoalchemy2.shape import to_shape
@@ -14,11 +14,21 @@ from app.schemas.schemas import (
     ProjectOut,
     ImageUpdate,
     ImageOut,
+    TileJSONOut,
 )
 from app.services.raster_service import inspect_geotiff, RasterValidationError
+from app.services.tile_service import (
+    build_tilejson,
+    ensure_visual_raster,
+    get_or_create_preview_png,
+    make_etag,
+    render_xyz_tile,
+)
 from app.core.config import settings
 
 router = APIRouter(prefix="/api")
+
+TILE_CACHE_CONTROL = "public, max-age=86400"
 
 
 def parse_acquisition_date(value: datetime | date | str | None) -> datetime | None:
@@ -79,6 +89,16 @@ def serialize_image(item: ImageAsset) -> dict:
         "created_at": item.created_at,
         "footprint_geojson": footprint,
     }
+
+
+def _get_existing_image_and_path(image_id: uuid.UUID, db: Session) -> tuple[ImageAsset, Path]:
+    item = db.get(ImageAsset, image_id)
+    if not item:
+        raise HTTPException(404, "Imagem não encontrada.")
+    path = Path(item.file_path)
+    if not path.exists():
+        raise HTTPException(404, "Arquivo raster não encontrado no armazenamento.")
+    return item, path
 
 
 @router.get("/health")
@@ -222,6 +242,13 @@ async def upload_image(
         db.add(item)
         db.commit()
         db.refresh(item)
+
+        # Prepara versão visual COG e preview (será movido para worker assíncrono na Etapa D3)
+        try:
+            ensure_visual_raster(str(item.id), target)
+        except Exception:
+            pass
+
         return serialize_image(item)
     except HTTPException:
         target.unlink(missing_ok=True)
@@ -278,7 +305,55 @@ def delete_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.get("/images/{image_id}/download")
 def download_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
-    item = db.get(ImageAsset, image_id)
-    if not item or not Path(item.file_path).exists():
-        raise HTTPException(404, "Arquivo não encontrado.")
-    return FileResponse(item.file_path, filename=item.original_filename, media_type="image/tiff")
+    item, path = _get_existing_image_and_path(image_id, db)
+    return FileResponse(path, filename=item.original_filename, media_type="image/tiff")
+
+
+@router.get("/images/{image_id}/preview.png")
+def get_image_preview(image_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    item, path = _get_existing_image_and_path(image_id, db)
+    etag = make_etag(str(item.id), path, "preview-512")
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL})
+
+    png_bytes = get_or_create_preview_png(str(item.id), path, max_size=512)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL},
+    )
+
+
+@router.get("/images/{image_id}/tilejson.json", response_model=TileJSONOut)
+def get_image_tilejson(image_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    item, path = _get_existing_image_and_path(image_id, db)
+    base_url = str(request.base_url).rstrip("/")
+    return build_tilejson(str(item.id), path, base_url=base_url, name=item.original_filename)
+
+
+@router.get("/images/{image_id}/tiles/{z}/{x}/{y}.png")
+def get_image_tile(
+    image_id: uuid.UUID,
+    z: int,
+    x: int,
+    y: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    item, path = _get_existing_image_and_path(image_id, db)
+    etag = make_etag(str(item.id), path, f"tile-{z}-{x}-{y}")
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL})
+
+    tile_bytes = render_xyz_tile(str(item.id), path, z=z, x=x, y=y)
+    if tile_bytes is None:
+        return Response(
+            status_code=204,
+            headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL},
+        )
+
+    return Response(
+        content=tile_bytes,
+        media_type="image/png",
+        headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL},
+    )

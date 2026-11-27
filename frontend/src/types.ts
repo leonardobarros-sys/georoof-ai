@@ -49,3 +49,15 @@ export type ImageUpdatePayload = {
   original_filename?: string
   acquisition_date?: string | null
 }
+
+export type TileJSON = {
+  tilejson: string
+  name: string
+  scheme: string
+  tiles: string[]
+  bounds: [number, number, number, number]
+  center: [number, number, number]
+  minzoom: number
+  maxzoom: number
+  tile_size: number
+}

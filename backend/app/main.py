@@ -10,7 +10,7 @@ from app.api.routes import router
 app = FastAPI(
     title="GeoRoof AI API",
     description="API de ingestão e gestão de imagens geoespaciais do GeoRoof AI.",
-    version="0.1.5",
+    version="0.2.0",
 )
 
 app.add_middleware(
@@ -40,4 +40,4 @@ app.include_router(router)
 
 @app.get("/")
 def root():
-    return {"name": "GeoRoof AI", "version": "0.1.5", "docs": "/docs"}
+    return {"name": "GeoRoof AI", "version": "0.2.0", "docs": "/docs"}

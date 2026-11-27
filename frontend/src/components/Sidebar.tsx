@@ -20,7 +20,7 @@ export function Sidebar() {
       </div>
       <div className="sidebar-bottom">
         <div className="status-dot" /> <span>Ambiente de desenvolvimento</span>
-        <small>Versão 0.1.5</small>
+        <small>Versão 0.2.0</small>
       </div>
     </aside>
   )

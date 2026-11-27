@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Images, Trash2, Download, Save } from 'lucide-react'
 import type { ImageAsset } from '../types'
-import { formatBytes, formatDateInputValue, getImageDownloadUrl } from '../services/api'
+import {
+  formatBytes,
+  formatDateInputValue,
+  getImageDownloadUrl,
+  getImagePreviewUrl,
+} from '../services/api'
 
 type ImageMetadataPanelProps = {
   selectedImage: ImageAsset | null
@@ -16,9 +21,11 @@ export function ImageMetadataPanel({
 }: ImageMetadataPanelProps) {
   const [dateInput, setDateInput] = useState('')
   const [savingDate, setSavingDate] = useState(false)
+  const [previewError, setPreviewError] = useState(false)
 
   useEffect(() => {
     setDateInput(formatDateInputValue(selectedImage?.acquisition_date ?? null))
+    setPreviewError(false)
   }, [selectedImage])
 
   async function handleSaveDate(e: React.FormEvent) {
@@ -41,13 +48,29 @@ export function ImageMetadataPanel({
         </div>
         {selectedImage && (
           <span className={`tag ${selectedImage.is_cog ? 'cog-yes' : 'cog-no'}`}>
-            {selectedImage.is_cog ? 'COG Otimizado' : 'GeoTIFF Padrão'}
+            {selectedImage.is_cog ? 'COG Nativo' : 'COG Derivado'}
           </span>
         )}
       </div>
 
       {selectedImage ? (
         <div className="metadata">
+          <div className="preview-box">
+            {!previewError ? (
+              <img
+                key={selectedImage.id}
+                src={getImagePreviewUrl(selectedImage.id)}
+                alt={`Prévia de ${selectedImage.original_filename}`}
+                onError={() => setPreviewError(true)}
+              />
+            ) : (
+              <div className="preview-fallback">
+                <Images size={22} />
+                <span>Prévia indisponível</span>
+              </div>
+            )}
+          </div>
+
           <div className="file-name">
             <div className="file-icon">
               <Images size={20} />
