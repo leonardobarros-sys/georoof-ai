@@ -16,3 +16,4 @@ kombu==5.4.2
 redis==5.2.1
 opencv-python-headless==4.10.0.84
 ultralytics==8.3.70
+onnxruntime==1.21.0

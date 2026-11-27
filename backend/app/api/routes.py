@@ -601,8 +601,13 @@ def trigger_roof_detection(
         else profile.default_confidence
     )
 
+    semantic_path = (settings.detector_semantic_model_path or "").strip()
     custom_path = (settings.detector_custom_model_path or "").strip()
-    if custom_path and Path(custom_path).exists():
+    engine_pref = (settings.detector_engine or "auto").strip().lower()
+    if engine_pref in {"auto", "semantic", "semantic_onnx", "unet", "unetpp"} and semantic_path and Path(semantic_path).exists():
+        initial_model_name = settings.detector_semantic_model_name
+        initial_model_version = settings.detector_semantic_model_version
+    elif custom_path and Path(custom_path).exists():
         initial_model_name = settings.detector_custom_model_name
         initial_model_version = settings.detector_custom_model_version
     elif profile.model_tier == "balanced":

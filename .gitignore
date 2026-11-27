@@ -8,3 +8,5 @@ storage/*
 !storage/.gitkeep
 samples/*.tif
 samples/*.tiff
+training/data/
+training/runs/

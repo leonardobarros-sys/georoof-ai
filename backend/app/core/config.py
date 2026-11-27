@@ -13,10 +13,16 @@ class Settings(BaseSettings):
     job_max_retries: int = 2
     job_orphan_timeout_seconds: int = 900
 
-    # Roof detection AI settings (Stage D4 / v0.4.1)
-    detector_engine: str = "yolo"
+    # Roof detection AI settings (Stage D4 / v0.4.3)
+    detector_engine: str = "auto"  # auto | semantic_onnx | yolo
     detector_device: str = "auto"  # auto | cpu | cuda
-    detector_cpu_threads: int = 0  # 0 = auto (PyTorch default)
+    detector_cpu_threads: int = 0  # 0 = auto (PyTorch/ONNX default)
+
+    # Trained semantic segmentation ONNX model (Option A — default in 'auto' when file exists)
+    detector_semantic_model_path: str = "/app/storage/models/georoof-semantic-v1.onnx"
+    detector_semantic_model_name: str = "georoof-unetpp-resnet34"
+    detector_semantic_model_version: str = "semantic-v1"
+    detector_semantic_threshold: float = 0.45
 
     # Fast tier model (YOLOv8s)
     detector_model_name: str = "yolov8s-building-seg"

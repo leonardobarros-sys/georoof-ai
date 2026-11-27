@@ -3,11 +3,13 @@ import math
 import time
 from pathlib import Path
 from typing import Any, Callable
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 from pyproj import Geod, Transformer
 import rasterio
 from rasterio.enums import Resampling
+from rasterio.features import shapes as rasterio_shapes
 from rasterio.transform import Affine
 from rasterio.windows import Window
 from shapely import STRtree
@@ -557,6 +559,398 @@ def _deduplicate_candidates(
     return kept
 
 
+def _build_hann_weight_2d(height: int, width: int) -> np.ndarray:
+    """Smooth 2D raised-cosine window for seamless tile probability blending (zero seam cuts)."""
+    wy = np.hanning(height + 2)[1:-1].astype(np.float32)
+    wx = np.hanning(width + 2)[1:-1].astype(np.float32)
+    wy = np.clip(wy, 0.05, 1.0)
+    wx = np.clip(wx, 0.05, 1.0)
+    return np.outer(wy, wx).astype(np.float32)
+
+
+def _compute_vegetation_pixel_mask(rgb_hwc: np.ndarray) -> np.ndarray:
+    """Return boolean HxW mask of bright green vegetation pixels via normalized Excess Green (ExG)."""
+    rgb_f = rgb_hwc.astype(np.float32) / 255.0
+    r = rgb_f[:, :, 0]
+    g = rgb_f[:, :, 1]
+    b = rgb_f[:, :, 2]
+    total = r + g + b + 1e-6
+    exg = (2.0 * g - r - b) / total
+    return (exg > VEG_EXG_THRESHOLD) & (g > r + VEG_MIN_GREEN_MARGIN) & (g > b + VEG_MIN_GREEN_MARGIN)
+
+
+def _run_semantic_tiled_detection(
+    image_id: str,
+    raster_path: Path,
+    detector: Any,
+    confidence_threshold: float,
+    min_area_m2: float,
+    aoi_geojson: dict | None = None,
+    analysis_profile: str = "balanced",
+    filter_vegetation: bool = True,
+    regularize_polygons: bool = True,
+    progress_callback: Callable[[int], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> tuple[list[dict], dict]:
+    """
+    Seamless semantic segmentation pipeline using 2D Hann-windowed probability blending across
+    overlapping tiles. Eliminates tile-boundary cuts completely and runs fast on CPU via ONNX.
+    """
+    started_monotonic = time.monotonic()
+    profile = resolve_analysis_profile(analysis_profile)
+
+    try:
+        active_raster = ensure_visual_raster(image_id, raster_path)
+    except Exception as exc:
+        logger.warning("Falling back to original raster for semantic detection on %s: %s", image_id, exc)
+        active_raster = raster_path
+
+    collar_mask_path: Path | None = None
+    collar_color = "none"
+    try:
+        collar_mask_path, collar_color = ensure_collar_mask(image_id, active_raster)
+    except Exception as exc:
+        logger.warning("Could not load/build collar mask for %s: %s", image_id, exc)
+
+    aoi_poly_4326 = normalize_polygon_4326(aoi_geojson) if aoi_geojson is not None else None
+
+    with rasterio.open(active_raster) as meta_src:
+        if meta_src.crs is None:
+            raise ValueError("Raster sem CRS definido não pode ser processado para detecção.")
+        full_width = int(meta_src.width)
+        full_height = int(meta_src.height)
+        native_gsd_m = _compute_native_gsd_meters(meta_src)
+        overviews = tuple(meta_src.overviews(1)) if meta_src.count >= 1 else ()
+
+    # Match the physical FOV (~75-95m per tile) of the trained semantic model
+    if profile.name == "fast":
+        target_gsd = 0.22
+        sem_tile_size = 384
+        use_tta = False
+        prob_threshold = max(0.25, min(0.85, float(confidence_threshold) + 0.08))
+    elif profile.name == "high_precision":
+        target_gsd = 0.15
+        sem_tile_size = 512
+        use_tta = True
+        prob_threshold = max(0.20, min(0.80, float(confidence_threshold) + 0.12))
+    else:
+        target_gsd = 0.18
+        sem_tile_size = 512
+        use_tta = False
+        prob_threshold = max(0.25, min(0.85, float(confidence_threshold) + 0.10))
+
+    if native_gsd_m < target_gsd:
+        scale_factor = native_gsd_m / target_gsd
+        max_orig_dim = max(full_width, full_height)
+        if max_orig_dim >= 384 and (max_orig_dim * scale_factor) < 384.0:
+            scale_factor = 384.0 / float(max_orig_dim)
+        scale_factor = min(1.0, max(scale_factor, 1e-3))
+    else:
+        scale_factor = 1.0
+
+    eff_w = max(1, int(round(full_width * scale_factor)))
+    eff_h = max(1, int(round(full_height * scale_factor)))
+    effective_gsd_m = native_gsd_m / scale_factor
+    downsample_ratio = 1.0 / scale_factor
+    ovr_idx = (
+        max((idx for idx, factor in enumerate(overviews) if factor <= downsample_ratio), default=None)
+        if downsample_ratio >= 2.0 and overviews
+        else None
+    )
+    open_kwargs: dict[str, Any] = {"overview_level": ovr_idx} if ovr_idx is not None else {}
+
+    sem_overlap = sem_tile_size // 3
+    sem_stride = max(64, sem_tile_size - sem_overlap)
+
+    tiles_processed = 0
+    tiles_skipped = 0
+    regularized_count = 0
+
+    def _make_summary(total_roofs: int, total_area_m2: float, cancelled: bool = False) -> dict[str, Any]:
+        elapsed = round(time.monotonic() - started_monotonic, 1)
+        summary: dict[str, Any] = {
+            "analysis_profile": profile.name,
+            "analysis_profile_label": profile.label,
+            "engine": "semantic_onnx",
+            "tta_enabled": use_tta,
+            "prob_threshold": round(prob_threshold, 2),
+            "total_roofs": total_roofs,
+            "total_area_m2": round(float(total_area_m2), 2),
+            "tiles_processed": tiles_processed,
+            "tiles_skipped": tiles_skipped,
+            "vegetation_filtered": 0,
+            "seam_fragments_dropped": 0,
+            "regularized_count": regularized_count,
+            "sam_refined_count": 0,
+            "aoi_applied": aoi_poly_4326 is not None,
+            "scales_m": [round(effective_gsd_m, 4)],
+            "effective_gsd_m": round(float(effective_gsd_m), 4),
+            "native_gsd_m": round(float(native_gsd_m), 4),
+            "model_name": detector.model_name,
+            "model_version": detector.model_version,
+            "device": detector.device_label,
+            "elapsed_seconds": elapsed,
+        }
+        if cancelled:
+            summary["cancelled"] = True
+        return summary
+
+    with rasterio.open(active_raster, **open_kwargs) as open_src:
+        rgb_bands, alpha_band = _select_rgb_bands(open_src)
+        sx = open_src.width / float(eff_w)
+        sy = open_src.height / float(eff_h)
+        eff_transform = open_src.transform * Affine.scale(sx, sy)
+        inv_eff_transform = ~eff_transform
+        to_4326 = Transformer.from_crs(open_src.crs, "EPSG:4326", always_xy=True)
+
+        if open_src.crs.is_projected:
+            try:
+                _, linear_factor = open_src.crs.linear_units_factor
+                meters_per_unit = float(linear_factor) if linear_factor and linear_factor > 0 else 1.0
+            except Exception:
+                meters_per_unit = 1.0
+        else:
+            meters_per_unit = 111320.0
+        simplify_tol = SIMPLIFY_TOLERANCE_METERS / max(meters_per_unit, 1e-6)
+
+        grid_col_min, grid_row_min, grid_col_max, grid_row_max = 0, 0, eff_w, eff_h
+        if aoi_poly_4326 is not None:
+            to_native = Transformer.from_crs("EPSG:4326", open_src.crs, always_xy=True)
+            aoi_native = shapely_transform(to_native.transform, aoi_poly_4326)
+            minx, miny, maxx, maxy = aoi_native.bounds
+            corners = [
+                inv_eff_transform * (minx, miny),
+                inv_eff_transform * (minx, maxy),
+                inv_eff_transform * (maxx, miny),
+                inv_eff_transform * (maxx, maxy),
+            ]
+            cols = [c for c, _ in corners]
+            rows = [r for _, r in corners]
+            # Pad ROI by 32 px for clean context around AOI edges before clipping
+            grid_col_min = max(0, int(math.floor(min(cols))) - 32)
+            grid_row_min = max(0, int(math.floor(min(rows))) - 32)
+            grid_col_max = min(eff_w, int(math.ceil(max(cols))) + 32)
+            grid_row_max = min(eff_h, int(math.ceil(max(rows))) + 32)
+
+        roi_w = grid_col_max - grid_col_min
+        roi_h = grid_row_max - grid_row_min
+        if roi_w <= 0 or roi_h <= 0:
+            if progress_callback:
+                progress_callback(92)
+            return [], _make_summary(0, 0.0)
+
+        col_slices = _build_sliding_offsets(grid_col_min, grid_col_max, sem_tile_size, sem_stride)
+        row_slices = _build_sliding_offsets(grid_row_min, grid_row_max, sem_tile_size, sem_stride)
+        windows_grid = [
+            (col0, row0, tw, th)
+            for row0, th in row_slices
+            for col0, tw in col_slices
+        ]
+        total_tiles = len(windows_grid)
+
+        prob_acc = np.zeros((roi_h, roi_w), dtype=np.float32)
+        weight_acc = np.zeros((roi_h, roi_w), dtype=np.float32)
+        weight_cache: dict[tuple[int, int], np.ndarray] = {}
+
+        collar_src = (
+            rasterio.open(collar_mask_path)
+            if collar_mask_path is not None and collar_color != "none" and collar_mask_path.exists()
+            else None
+        )
+
+        try:
+            for tile_idx, (col0, row0, tw, th) in enumerate(windows_grid, start=1):
+                if cancel_check and cancel_check():
+                    return [], _make_summary(0, 0.0, cancelled=True)
+
+                native_win = Window(
+                    col_off=col0 * sx,
+                    row_off=row0 * sy,
+                    width=tw * sx,
+                    height=th * sy,
+                ).intersection(Window(0, 0, open_src.width, open_src.height))
+                if native_win.width <= 0 or native_win.height <= 0:
+                    tiles_skipped += 1
+                    continue
+
+                rgb = open_src.read(
+                    rgb_bands,
+                    window=native_win,
+                    out_shape=(3, th, tw),
+                    resampling=Resampling.bilinear,
+                )
+                if alpha_band is not None:
+                    alpha = open_src.read(
+                        alpha_band,
+                        window=native_win,
+                        out_shape=(th, tw),
+                        resampling=Resampling.nearest,
+                    )
+                    if alpha.dtype != np.uint8:
+                        alpha = np.where(alpha > 0, 255, 0).astype(np.uint8)
+                else:
+                    alpha = open_src.read_masks(
+                        rgb_bands[0],
+                        window=native_win,
+                        out_shape=(th, tw),
+                        resampling=Resampling.nearest,
+                    )
+
+                rgb_u8 = _normalize_to_uint8(rgb, alpha > 0)
+
+                if collar_src is not None and collar_color != "none":
+                    msx = collar_src.width / float(eff_w)
+                    msy = collar_src.height / float(eff_h)
+                    mask_win = Window(
+                        col_off=col0 * msx,
+                        row_off=row0 * msy,
+                        width=tw * msx,
+                        height=th * msy,
+                    )
+                    trimap = collar_src.read(
+                        1,
+                        window=mask_win,
+                        out_shape=(th, tw),
+                        resampling=Resampling.nearest,
+                        boundless=True,
+                        fill_value=0,
+                    )
+                    alpha = _apply_trimap_to_alpha(rgb_u8, alpha, trimap, collar_color)
+
+                valid_mask = alpha > 0
+                if float(np.mean(valid_mask)) < MIN_VALID_TILE_PIXEL_RATIO:
+                    tiles_skipped += 1
+                    if progress_callback:
+                        pct = 15 + int(round((tile_idx / float(total_tiles)) * 68.0))
+                        progress_callback(pct)
+                    continue
+
+                rgb_hwc = np.transpose(rgb_u8, (1, 2, 0)).copy()
+                if not np.all(valid_mask):
+                    rgb_hwc[~valid_mask] = 0
+
+                prob_tile = detector.predict_probability_tile(rgb_hwc, tta=use_tta)
+                tiles_processed += 1
+
+                if filter_vegetation:
+                    veg_mask = _compute_vegetation_pixel_mask(rgb_hwc)
+                    prob_tile = np.where(veg_mask, prob_tile * 0.15, prob_tile)
+
+                w2d = weight_cache.get((th, tw))
+                if w2d is None:
+                    w2d = _build_hann_weight_2d(th, tw)
+                    weight_cache[(th, tw)] = w2d
+
+                valid_f = valid_mask.astype(np.float32)
+                tile_w_eff = w2d * valid_f
+
+                ly0 = row0 - grid_row_min
+                lx0 = col0 - grid_col_min
+                prob_acc[ly0 : ly0 + th, lx0 : lx0 + tw] += prob_tile * tile_w_eff
+                weight_acc[ly0 : ly0 + th, lx0 : lx0 + tw] += tile_w_eff
+
+                if progress_callback:
+                    pct = 15 + int(round((tile_idx / float(total_tiles)) * 68.0))
+                    progress_callback(pct)
+        finally:
+            if collar_src is not None:
+                collar_src.close()
+
+        if cancel_check and cancel_check():
+            return [], _make_summary(0, 0.0, cancelled=True)
+
+        prob_global = np.where(weight_acc > 1e-5, prob_acc / np.maximum(weight_acc, 1e-5), 0.0)
+        bin_mask = (prob_global >= prob_threshold).astype(np.uint8)
+
+        # Morphological cleanup: remove isolated 1-2 px speckles & close tiny pinholes
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        bin_mask = cv2.morphologyEx(bin_mask, cv2.MORPH_OPEN, kernel)
+        bin_mask = cv2.morphologyEx(bin_mask, cv2.MORPH_CLOSE, kernel)
+
+        if progress_callback:
+            progress_callback(88)
+
+        roi_transform = eff_transform * Affine.translation(grid_col_min, grid_row_min)
+        inv_roi_transform = ~roi_transform
+
+        results: list[dict[str, Any]] = []
+        if np.any(bin_mask):
+            for geom_dict, val in rasterio_shapes(bin_mask, mask=bin_mask == 1, transform=roi_transform):
+                if val != 1:
+                    continue
+                poly_native = _repair_to_largest_polygon(shape(geom_dict))
+                if poly_native is None:
+                    continue
+
+                # Estimate mean roof probability inside polygon bounding box
+                minx, miny, maxx, maxy = poly_native.bounds
+                c0, r0 = inv_roi_transform * (minx, maxy)
+                c1, r1 = inv_roi_transform * (maxx, miny)
+                ix0 = max(0, int(math.floor(min(c0, c1))))
+                ix1 = min(roi_w, int(math.ceil(max(c0, c1))))
+                iy0 = max(0, int(math.floor(min(r0, r1))))
+                iy1 = min(roi_h, int(math.ceil(max(r0, r1))))
+                sub_prob = prob_global[iy0:iy1, ix0:ix1]
+                sub_bin = bin_mask[iy0:iy1, ix0:ix1]
+                fg_vals = sub_prob[sub_bin == 1]
+                conf = float(np.mean(fg_vals)) if fg_vals.size > 0 else prob_threshold
+
+                was_regularized = False
+                if regularize_polygons:
+                    poly_native, was_regularized = _regularize_building_polygon(
+                        poly_native,
+                        meters_per_unit=meters_per_unit,
+                    )
+                    if was_regularized:
+                        regularized_count += 1
+                elif simplify_tol > 0:
+                    poly_native = poly_native.simplify(simplify_tol, preserve_topology=True)
+
+                try:
+                    poly_4326 = shapely_transform(to_4326.transform, poly_native)
+                except Exception:
+                    continue
+
+                poly_4326 = _repair_to_largest_polygon(poly_4326)
+                if poly_4326 is None:
+                    continue
+
+                if aoi_poly_4326 is not None:
+                    try:
+                        if not poly_4326.intersects(aoi_poly_4326):
+                            continue
+                        poly_4326 = _repair_to_largest_polygon(poly_4326.intersection(aoi_poly_4326))
+                        if poly_4326 is None:
+                            continue
+                    except Exception:
+                        continue
+
+                area_m2, perimeter_m = compute_geodesic_metrics(poly_4326)
+                if area_m2 < min_area_m2:
+                    continue
+
+                results.append(
+                    {
+                        "geometry": poly_4326,
+                        "confidence": round(min(1.0, max(0.0, conf)), 4),
+                        "area_m2": area_m2,
+                        "perimeter_m": perimeter_m,
+                        "properties": {
+                            "class_name": "roof",
+                            "engine": "semantic_onnx",
+                            "regularized": was_regularized,
+                        },
+                    }
+                )
+
+    results.sort(key=lambda item: item["area_m2"], reverse=True)
+    if progress_callback:
+        progress_callback(95)
+
+    total_area_m2 = sum(item["area_m2"] for item in results)
+    return results, _make_summary(len(results), total_area_m2)
+
+
 def run_tiled_roof_detection(
     image_id: str,
     raster_path: Path,
@@ -571,10 +965,25 @@ def run_tiled_roof_detection(
     cancel_check: Callable[[], bool] | None = None,
 ) -> tuple[list[dict], dict]:
     """
-    Execute memory-safe tiled roof instance segmentation over a GeoTIFF/COG raster
-    with profile-controlled GSD scales, ExG vegetation filtering, orthogonal contour
-    regularization, optional MobileSAM refinement, and cross-tile/multi-scale NMS.
+    Execute memory-safe tiled roof segmentation over a GeoTIFF/COG raster.
+    Automatically uses seamless Hann-windowed probability blending for semantic ONNX models,
+    or instance-segmentation sliding windows with cross-tile NMS for YOLO models.
     """
+    if hasattr(detector, "predict_probability_tile"):
+        return _run_semantic_tiled_detection(
+            image_id=image_id,
+            raster_path=raster_path,
+            detector=detector,
+            confidence_threshold=confidence_threshold,
+            min_area_m2=min_area_m2,
+            aoi_geojson=aoi_geojson,
+            analysis_profile=analysis_profile,
+            filter_vegetation=filter_vegetation,
+            regularize_polygons=regularize_polygons,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+
     started_monotonic = time.monotonic()
     profile = resolve_analysis_profile(analysis_profile)
 
