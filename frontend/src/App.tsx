@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MapPinned, Images, CheckCircle2, AlertCircle, Layers3 } from 'lucide-react'
-import type { Project, ProjectPayload, ProjectUpdatePayload, ImageAsset } from './types'
+import type {
+  Project,
+  ProjectPayload,
+  ProjectUpdatePayload,
+  ImageAsset,
+  ProcessingJob,
+} from './types'
 import {
   checkHealth,
   fetchProjects,
@@ -11,10 +17,13 @@ import {
   uploadImage,
   updateImage,
   deleteImage,
+  fetchJobs,
+  cancelJob,
   formatBytes,
 } from './services/api'
 import { Sidebar } from './components/Sidebar'
 import { ProjectSelector } from './components/ProjectSelector'
+import { ProcessingQueuePanel } from './components/ProcessingQueuePanel'
 import { MapView } from './components/MapView'
 import { ImageMetadataPanel } from './components/ImageMetadataPanel'
 import { ImageLibraryTable } from './components/ImageLibraryTable'
@@ -22,32 +31,44 @@ import { ImageLibraryTable } from './components/ImageLibraryTable'
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([])
   const [images, setImages] = useState<ImageAsset[]>([])
+  const [jobs, setJobs] = useState<ProcessingJob[]>([])
   const [selectedProject, setSelectedProject] = useState('')
   const [selectedImage, setSelectedImage] = useState<ImageAsset | null>(null)
+  const [rasterRefreshKey, setRasterRefreshKey] = useState(0)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
+
+  const prevActiveJobIdsRef = useRef<Set<string>>(new Set())
+  const selectedImageIdRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    selectedImageIdRef.current = selectedImage?.id
+  }, [selectedImage])
 
   const currentProject = projects.find(p => p.id === selectedProject)
   const totalSize = useMemo(
     () => images.reduce((sum, image) => sum + image.file_size_bytes, 0),
     [images]
   )
+  const hasActiveJobs = useMemo(
+    () => jobs.some(job => job.status === 'queued' || job.status === 'running'),
+    [jobs]
+  )
 
-  async function loadProjectsList(preferredId?: string) {
+  const loadProjectsList = useCallback(async (preferredId?: string) => {
     const data = await fetchProjects()
     setProjects(data)
-    if (preferredId) {
-      setSelectedProject(preferredId)
-    } else if (!selectedProject && data.length) {
-      setSelectedProject(data[0].id)
-    } else if (selectedProject && !data.some(p => p.id === selectedProject)) {
-      setSelectedProject(data[0]?.id ?? '')
-    }
-  }
+    setSelectedProject(prev => {
+      if (preferredId) return preferredId
+      if (!prev && data.length) return data[0].id
+      if (prev && !data.some(p => p.id === prev)) return data[0]?.id ?? ''
+      return prev
+    })
+  }, [])
 
-  async function loadImagesList(projectId = selectedProject, keepImageId?: string) {
+  const loadImagesList = useCallback(async (projectId: string, keepImageId?: string) => {
     if (!projectId) {
       setImages([])
       setSelectedImage(null)
@@ -55,25 +76,67 @@ export default function App() {
     }
     const data = await fetchImages(projectId)
     setImages(data)
-    if (keepImageId) {
-      const found = data.find(item => item.id === keepImageId)
+    const targetId = keepImageId ?? selectedImageIdRef.current
+    if (targetId) {
+      const found = data.find(item => item.id === targetId)
       setSelectedImage(found ?? data[0] ?? null)
     } else {
       setSelectedImage(data[0] ?? null)
     }
-  }
+  }, [])
+
+  const loadJobsList = useCallback(
+    async (projectId: string) => {
+      if (!projectId) {
+        setJobs([])
+        prevActiveJobIdsRef.current = new Set()
+        return
+      }
+      const data = await fetchJobs({ projectId, limit: 20 })
+      setJobs(data)
+
+      const nowActive = new Set(
+        data.filter(j => j.status === 'queued' || j.status === 'running').map(j => j.id)
+      )
+      const finishedJob = data.find(
+        j => prevActiveJobIdsRef.current.has(j.id) && j.status === 'completed'
+      )
+      prevActiveJobIdsRef.current = nowActive
+
+      if (finishedJob) {
+        await loadImagesList(projectId, selectedImageIdRef.current)
+        setRasterRefreshKey(k => k + 1)
+      }
+    },
+    [loadImagesList]
+  )
 
   useEffect(() => {
     loadProjectsList().catch((e: unknown) =>
       setError(e instanceof Error ? e.message : 'Erro ao carregar projetos.')
     )
-  }, [])
+  }, [loadProjectsList])
 
   useEffect(() => {
+    prevActiveJobIdsRef.current = new Set()
     loadImagesList(selectedProject).catch((e: unknown) =>
       setError(e instanceof Error ? e.message : 'Erro ao carregar imagens.')
     )
-  }, [selectedProject])
+    loadJobsList(selectedProject).catch(() => {
+      // Ignore transient queue polling errors
+    })
+  }, [selectedProject, loadImagesList, loadJobsList])
+
+  useEffect(() => {
+    if (!selectedProject) return
+    const intervalMs = hasActiveJobs ? 2000 : 15000
+    const timer = window.setInterval(() => {
+      loadJobsList(selectedProject).catch(() => {
+        // Ignore transient polling errors
+      })
+    }, intervalMs)
+    return () => window.clearInterval(timer)
+  }, [selectedProject, hasActiveJobs, loadJobsList])
 
   useEffect(() => {
     let active = true
@@ -130,6 +193,7 @@ export default function App() {
       setSelectedProject(nextId)
       if (!nextId) {
         setImages([])
+        setJobs([])
         setSelectedImage(null)
       }
       setMessage('Projeto e arquivos associados excluídos com sucesso.')
@@ -146,11 +210,25 @@ export default function App() {
     try {
       const created = await uploadImage(selectedProject, file, acquisitionDate)
       await loadImagesList(selectedProject, created.id)
-      setMessage(`Imagem ${file.name} importada e validada com sucesso.`)
+      await loadJobsList(selectedProject)
+      setMessage(
+        `Imagem ${file.name} importada. Preparação COG e pirâmides enfileiradas em segundo plano.`
+      )
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Falha no envio da imagem.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleCancelJob(jobId: string) {
+    setError('')
+    try {
+      await cancelJob(jobId)
+      await loadJobsList(selectedProject)
+      setMessage('Job cancelado com sucesso.')
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Erro ao cancelar job.')
     }
   }
 
@@ -177,6 +255,7 @@ export default function App() {
     try {
       await deleteImage(image.id)
       await loadImagesList(selectedProject)
+      await loadJobsList(selectedProject)
       setMessage(`Imagem "${image.original_filename}" excluída com sucesso.`)
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erro ao excluir imagem.')
@@ -263,10 +342,17 @@ export default function App() {
           </div>
         </section>
 
+        <ProcessingQueuePanel
+          jobs={jobs}
+          onRefresh={() => void loadJobsList(selectedProject)}
+          onCancelJob={handleCancelJob}
+        />
+
         <section className="content-grid">
-          <MapView selectedImage={selectedImage} />
+          <MapView selectedImage={selectedImage} refreshKey={rasterRefreshKey} />
           <ImageMetadataPanel
             selectedImage={selectedImage}
+            refreshKey={rasterRefreshKey}
             onUpdateAcquisitionDate={handleUpdateAcquisitionDate}
             onDeleteImage={handleDeleteImage}
           />
@@ -279,7 +365,7 @@ export default function App() {
           onDeleteImage={handleDeleteImage}
         />
 
-        <footer>GeoRoof AI · v0.2.0 · Dados geoespaciais com rastreabilidade</footer>
+        <footer>GeoRoof AI · v0.3.0 · Dados geoespaciais com rastreabilidade</footer>
       </main>
     </div>
   )

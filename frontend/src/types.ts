@@ -61,3 +61,22 @@ export type TileJSON = {
   maxzoom: number
   tile_size: number
 }
+
+export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type JobType = 'cog_generation' | 'roof_detection' | 'change_detection' | 'export'
+
+export type ProcessingJob = {
+  id: string
+  project_id: string
+  image_id: string | null
+  image_filename: string | null
+  job_type: JobType | string
+  status: JobStatus
+  progress: number
+  params: Record<string, unknown>
+  result_summary: Record<string, unknown> | null
+  error_message: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}

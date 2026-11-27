@@ -10,12 +10,14 @@ import {
 
 type ImageMetadataPanelProps = {
   selectedImage: ImageAsset | null
+  refreshKey?: number
   onUpdateAcquisitionDate: (imageId: string, acquisitionDate: string | null) => Promise<void>
   onDeleteImage: (image: ImageAsset) => Promise<void>
 }
 
 export function ImageMetadataPanel({
   selectedImage,
+  refreshKey = 0,
   onUpdateAcquisitionDate,
   onDeleteImage,
 }: ImageMetadataPanelProps) {
@@ -26,7 +28,7 @@ export function ImageMetadataPanel({
   useEffect(() => {
     setDateInput(formatDateInputValue(selectedImage?.acquisition_date ?? null))
     setPreviewError(false)
-  }, [selectedImage])
+  }, [selectedImage, refreshKey])
 
   async function handleSaveDate(e: React.FormEvent) {
     e.preventDefault()
@@ -58,8 +60,8 @@ export function ImageMetadataPanel({
           <div className="preview-box">
             {!previewError ? (
               <img
-                key={selectedImage.id}
-                src={getImagePreviewUrl(selectedImage.id)}
+                key={`${selectedImage.id}-${refreshKey}`}
+                src={getImagePreviewUrl(selectedImage.id, true, refreshKey)}
                 alt={`Prévia de ${selectedImage.original_filename}`}
                 onError={() => setPreviewError(true)}
               />

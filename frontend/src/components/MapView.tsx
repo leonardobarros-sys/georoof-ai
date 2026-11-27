@@ -66,9 +66,10 @@ function FitBounds({
 
 type MapViewProps = {
   selectedImage: ImageAsset | null
+  refreshKey?: number
 }
 
-export function MapView({ selectedImage }: MapViewProps) {
+export function MapView({ selectedImage, refreshKey = 0 }: MapViewProps) {
   const [basemap, setBasemap] = useState<BasemapId>('osm')
   const [showRaster, setShowRaster] = useState(true)
   const [trimCollar, setTrimCollar] = useState(true)
@@ -102,7 +103,7 @@ export function MapView({ selectedImage }: MapViewProps) {
     return () => {
       cancelled = true
     }
-  }, [selectedImage])
+  }, [selectedImage, refreshKey])
 
   const rasterBounds: LatLngBoundsExpression | undefined = useMemo(() => {
     if (!tileJson) return undefined
@@ -243,8 +244,8 @@ export function MapView({ selectedImage }: MapViewProps) {
 
           {selectedImage && tileJson && showRaster && (
             <TileLayer
-              key={`${selectedImage.id}-${tileJson.maxzoom}-${trimCollar ? 'trim' : 'raw'}`}
-              url={getImageTileUrlTemplate(selectedImage.id, trimCollar)}
+              key={`${selectedImage.id}-${tileJson.maxzoom}-${trimCollar ? 'trim' : 'raw'}-${refreshKey}`}
+              url={getImageTileUrlTemplate(selectedImage.id, trimCollar, refreshKey)}
               bounds={rasterBounds}
               minNativeZoom={tileJson.minzoom}
               maxNativeZoom={tileJson.maxzoom}

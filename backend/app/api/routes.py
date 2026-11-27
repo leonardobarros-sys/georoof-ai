@@ -2,12 +2,13 @@ import shutil
 import uuid
 from pathlib import Path
 from datetime import datetime, date, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile, File, Form
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from geoalchemy2.shape import to_shape
 from app.db.session import get_db
-from app.models.models import Project, ImageAsset
+from app.models.models import Project, ImageAsset, ProcessingJob, utc_now
 from app.schemas.schemas import (
     ProjectCreate,
     ProjectUpdate,
@@ -15,15 +16,17 @@ from app.schemas.schemas import (
     ImageUpdate,
     ImageOut,
     TileJSONOut,
+    ProcessingJobOut,
 )
 from app.services.raster_service import inspect_geotiff, RasterValidationError
 from app.services.tile_service import (
     build_tilejson,
-    ensure_visual_raster,
     get_or_create_preview_png,
     make_etag,
     render_xyz_tile,
 )
+from app.workers.celery_app import celery_app
+from app.workers.tasks import recover_orphaned_jobs, run_cog_generation_job
 from app.core.config import settings
 
 router = APIRouter(prefix="/api")
@@ -91,6 +94,57 @@ def serialize_image(item: ImageAsset) -> dict:
     }
 
 
+def serialize_job(job: ProcessingJob) -> dict:
+    image_filename = None
+    if job.image is not None:
+        image_filename = job.image.original_filename
+    elif isinstance(job.params, dict):
+        image_filename = job.params.get("original_filename")
+
+    return {
+        "id": job.id,
+        "project_id": job.project_id,
+        "image_id": job.image_id,
+        "image_filename": image_filename,
+        "job_type": job.job_type,
+        "status": job.status,
+        "progress": job.progress,
+        "params": job.params or {},
+        "result_summary": job.result_summary,
+        "error_message": job.error_message,
+        "created_at": job.created_at,
+        "started_at": job.started_at,
+        "finished_at": job.finished_at,
+    }
+
+
+def enqueue_cog_generation(db: Session, item: ImageAsset) -> ProcessingJob:
+    job = ProcessingJob(
+        project_id=item.project_id,
+        image_id=item.id,
+        job_type="cog_generation",
+        status="queued",
+        progress=0,
+        params={"original_filename": item.original_filename},
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    try:
+        async_result = run_cog_generation_job.delay(str(job.id))
+        job.celery_task_id = async_result.id
+        db.commit()
+        db.refresh(job)
+    except Exception as exc:
+        job.status = "failed"
+        job.error_message = f"Não foi possível enfileirar o job no worker: {exc}"
+        job.finished_at = utc_now()
+        db.commit()
+        db.refresh(job)
+    return job
+
+
 def _get_existing_image_and_path(image_id: uuid.UUID, db: Session) -> tuple[ImageAsset, Path]:
     item = db.get(ImageAsset, image_id)
     if not item:
@@ -105,7 +159,18 @@ def _get_existing_image_and_path(image_id: uuid.UUID, db: Session) -> tuple[Imag
 def health(db: Session = Depends(get_db)):
     from sqlalchemy import text
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "service": "georoof-api", "database": "connected"}
+    redis_status = "connected"
+    try:
+        client = redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
+        client.ping()
+    except Exception:
+        redis_status = "unavailable"
+    return {
+        "status": "ok",
+        "service": "georoof-api",
+        "database": "connected",
+        "redis": redis_status,
+    }
 
 
 @router.get("/projects", response_model=list[ProjectOut])
@@ -243,11 +308,8 @@ async def upload_image(
         db.commit()
         db.refresh(item)
 
-        # Prepara versão visual COG e preview (será movido para worker assíncrono na Etapa D3)
-        try:
-            ensure_visual_raster(str(item.id), target)
-        except Exception:
-            pass
+        # Dispara a preparação de COG/overviews/máscara/preview em segundo plano no worker
+        enqueue_cog_generation(db, item)
 
         return serialize_image(item)
     except HTTPException:
@@ -262,6 +324,13 @@ async def upload_image(
         raise HTTPException(500, f"Falha ao registrar imagem: {exc}")
     finally:
         await file.close()
+
+
+@router.post("/images/{image_id}/prepare-cog", response_model=ProcessingJobOut, status_code=202)
+def trigger_prepare_cog(image_id: uuid.UUID, db: Session = Depends(get_db)):
+    item, _ = _get_existing_image_and_path(image_id, db)
+    job = enqueue_cog_generation(db, item)
+    return serialize_job(job)
 
 
 @router.get("/images/{image_id}", response_model=ImageOut)
@@ -363,3 +432,65 @@ def get_image_tile(
         media_type="image/png",
         headers={"ETag": etag, "Cache-Control": TILE_CACHE_CONTROL},
     )
+
+
+@router.get("/jobs", response_model=list[ProcessingJobOut])
+def list_jobs(
+    project_id: uuid.UUID | None = None,
+    image_id: uuid.UUID | None = None,
+    status: str | None = None,
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    recover_orphaned_jobs(db, mark_all_running=False)
+    query = db.query(ProcessingJob).options(joinedload(ProcessingJob.image))
+    if project_id:
+        query = query.filter(ProcessingJob.project_id == project_id)
+    if image_id:
+        query = query.filter(ProcessingJob.image_id == image_id)
+    if status:
+        query = query.filter(ProcessingJob.status == status)
+    jobs = query.order_by(ProcessingJob.created_at.desc()).limit(limit).all()
+    return [serialize_job(job) for job in jobs]
+
+
+@router.get("/jobs/{job_id}", response_model=ProcessingJobOut)
+def get_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
+    recover_orphaned_jobs(db, mark_all_running=False)
+    job = (
+        db.query(ProcessingJob)
+        .options(joinedload(ProcessingJob.image))
+        .filter(ProcessingJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(404, "Job não encontrado.")
+    return serialize_job(job)
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=ProcessingJobOut)
+def cancel_job(job_id: uuid.UUID, db: Session = Depends(get_db)):
+    job = (
+        db.query(ProcessingJob)
+        .options(joinedload(ProcessingJob.image))
+        .filter(ProcessingJob.id == job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(404, "Job não encontrado.")
+    if job.status not in {"queued", "running"}:
+        raise HTTPException(409, f"Job não pode ser cancelado no status '{job.status}'.")
+
+    job.status = "cancelled"
+    job.finished_at = utc_now()
+    job.error_message = "Cancelado pelo usuário."
+    db.commit()
+    db.refresh(job)
+
+    if job.celery_task_id:
+        try:
+            celery_app.control.revoke(job.celery_task_id, terminate=True)
+        except Exception:
+            pass
+
+    return serialize_job(job)

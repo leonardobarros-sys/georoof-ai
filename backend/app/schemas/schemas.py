@@ -64,3 +64,19 @@ class TileJSONOut(BaseModel):
     minzoom: int
     maxzoom: int
     tile_size: int
+
+
+class ProcessingJobOut(BaseModel):
+    id: UUID
+    project_id: UUID
+    image_id: UUID | None
+    image_filename: str | None = None
+    job_type: str
+    status: str
+    progress: int
+    params: dict
+    result_summary: dict | None
+    error_message: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None

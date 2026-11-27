@@ -59,7 +59,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 | **MVP 0.1** | Ingestão de GeoTIFF, projetos e footprint no mapa | `0.1.0` | ✅ Concluída |
 | **Etapa D1** | Fundação técnica, migrações, CRUD completo e modularização | `0.1.5` | ✅ Concluída |
 | **Etapa D2** | Visualização do GeoTIFF no mapa (COG, tiles XYZ e camadas) | `0.2.0` | ✅ Concluída |
-| **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ⬜ Pendente |
+| **Etapa D3** | Processamento assíncrono (fila de jobs, workers e progresso) | `0.3.0` | ✅ Concluída |
 | **Etapa D4** | Módulo de detecção de telhados com IA e edição vetorial | `0.4.0` | ⬜ Pendente |
 | **Etapa D5** | Cálculo de área construída, AOIs, dashboard e exportações | `0.5.0` | ⬜ Pendente |
 | **Etapa D6** | Detecção de mudanças temporais (T1 vs T2) | `0.6.0` | ⬜ Pendente |
@@ -140,23 +140,23 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 ---
 
 ## Etapa D3 — Processamento Assíncrono e Fila de Jobs (`v0.3.0`)
-**Status:** ⬜ Pendente
+**Status:** ✅ Concluída
 **Objetivo:** Desacoplar operações pesadas (geração de COG/overviews, inferência de IA, cálculo de mudanças) do ciclo HTTP da API, garantindo escalabilidade e acompanhamento de progresso.
 
 ### Tarefas — Infraestrutura e Backend
-- [ ] Adicionar **Redis** e um serviço **`worker`** (Celery ou Dramatiq/RQ) no `docker-compose.yml` compartilhando o volume `./storage` e acesso ao PostgreSQL.
-- [ ] Criar modelo `ProcessingJob` (`processing_jobs`) com migração Alembic:
+- [x] Adicionar **Redis** e um serviço **`worker`** (Celery ou Dramatiq/RQ) no `docker-compose.yml` compartilhando o volume `./storage` e acesso ao PostgreSQL.
+- [x] Criar modelo `ProcessingJob` (`processing_jobs`) com migração Alembic:
   - `id`, `project_id`, `image_id`, `job_type` (`cog_generation`, `roof_detection`, `change_detection`, `export`), `status` (`queued`, `running`, `completed`, `failed`, `cancelled`), `progress` (`0-100`), `params` (`JSONB`), `result_summary` (`JSONB`), `error_message`, `created_at`, `started_at`, `finished_at`.
-- [ ] Migrar a geração de COG/overviews (Etapa D2) para rodar como job assíncrono logo após o upload.
-- [ ] Criar endpoints de acompanhamento:
-  - [ ] `GET /api/jobs` (filtrável por `project_id`, `image_id`, `status`)
-  - [ ] `GET /api/jobs/{job_id}`
-  - [ ] `POST /api/jobs/{job_id}/cancel` (quando aplicável)
-- [ ] Adicionar tratamento de retry, timeouts configuráveis e marcação automática de jobs órfãos em caso de queda do worker.
+- [x] Migrar a geração de COG/overviews (Etapa D2) para rodar como job assíncrono logo após o upload.
+- [x] Criar endpoints de acompanhamento:
+  - [x] `GET /api/jobs` (filtrável por `project_id`, `image_id`, `status`)
+  - [x] `GET /api/jobs/{job_id}`
+  - [x] `POST /api/jobs/{job_id}/cancel` (quando aplicável)
+- [x] Adicionar tratamento de retry, timeouts configuráveis e marcação automática de jobs órfãos em caso de queda do worker.
 
 ### Tarefas — Frontend
-- [ ] Criar indicador/painel de **Fila de Processamento** mostrando jobs ativos, barra de progresso percentual, status e histórico recente.
-- [ ] Atualizar automaticamente a lista de imagens/camadas quando um job concluir (via polling controlado ou SSE).
+- [x] Criar indicador/painel de **Fila de Processamento** mostrando jobs ativos, barra de progresso percentual, status e histórico recente.
+- [x] Atualizar automaticamente a lista de imagens/camadas quando um job concluir (via polling controlado ou SSE).
 
 ### Critérios de Conclusão (DoD)
 - O upload de um ortomosaico grande retorna rapidamente sem timeout HTTP, gera o COG em segundo plano via worker e atualiza o status na interface em tempo real.
@@ -419,6 +419,7 @@ Todo agente que atuar neste repositório **DEVE** seguir este fluxo:
 
 | Data | Etapa | Resumo do Avanço | Arquivos Principais | Validação |
 | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-27 | **Etapa D3 (`v0.3.0`)** | Adição de **Redis** (`redis:7-alpine`) e serviço **Celery `worker`** no `docker-compose.yml`; modelo `ProcessingJob` (`processing_jobs`) com migração Alembic `0002_create_processing_jobs`; migração da geração de COG/overviews/máscara/preview pós-upload para task assíncrona (`georoof.cog_generation`) com retries, timeouts configuráveis e recuperação automática de jobs órfãos (`worker_ready` e startup); novos endpoints `GET /api/jobs`, `GET /api/jobs/{job_id}`, `POST /api/jobs/{job_id}/cancel` e `POST /api/images/{image_id}/prepare-cog`; painel `ProcessingQueuePanel` no frontend com progresso em tempo real, cancelamento e atualização automática de camadas via polling controlado. | `docker-compose.yml`, `.env.example`, `backend/alembic/versions/0002_create_processing_jobs.py`, `backend/app/workers/celery_app.py`, `backend/app/workers/tasks.py`, `backend/app/api/routes.py`, `frontend/src/components/ProcessingQueuePanel.tsx`, `frontend/src/App.tsx` | Validado em stack Docker completo (5 containers): healthcheck DB+Redis ok, upload assíncrono retornou HTTP 201 em 122 ms, worker Celery concluiu COG/preview em segundo plano (`progress=100%`), cancelamento (`200`/`409`), recuperação automática de job órfão e `tsc -b && vite build` sem erros. |
 | 2026-11-27 | **Etapa D2 (`v0.2.1` — Refinamento GIS)** | Remoção inteligente de fundo branco/preto externo (*collar removal*) via *trimap* 3 zonas conectado às bordas (`collar_mask.tif`, ~18 KB) com refinamento pixel-a-pixel em zoom alto (preservando telhados brancos internos) e parâmetro `trim_collar`; adição de camada transparente de rótulos de ruas (CARTO Voyager Labels em `<Pane>` acima do GeoTIFF) e toggles **Sem fundo** e **Ruas** no mapa Leaflet. | `backend/app/services/tile_service.py`, `backend/app/api/routes.py`, `frontend/src/services/api.ts`, `frontend/src/components/MapView.tsx` | Validado no ortomosaico de Alcântara (`38.094×28.614`): `collar_mask.tif` de 18,6 KB removeu 57,6% de fundo branco externo mantendo 100% de opacidade nos telhados centrais (`Z15` em 108 ms, `Z22` em 133 ms, canto branco em `204` em 58 ms); `tsc -b && vite build` sem erros. |
 | 2026-11-26 | **Etapa D2 (`v0.2.0`)** | Implementação de preparação visual COG com *overviews* (`./storage/derived/{image_id}/visual_cog.tif`) e tratamento de 16-bit/multibanda/nodata, servidor de tiles XYZ em `EPSG:3857` com seleção automática de *overview* (`overview_level`), `ETag`/`Cache-Control`/`304`/`204`, endpoints `preview.png` e `tilejson.json`, e controles completos no mapa Leaflet (sobreposição GeoTIFF, seletor de mapa base OSM/Satélite/Neutro, slider de opacidade, toggles Raster/Footprint, botão Centralizar e miniaturas de preview). | `backend/app/services/tile_service.py`, `backend/app/api/routes.py`, `backend/app/schemas/schemas.py`, `frontend/src/components/MapView.tsx`, `frontend/src/components/ImageMetadataPanel.tsx`, `frontend/src/components/ImageLibraryTable.tsx` | Validado em produção local com Sentinel-2 (`722×664`, tiles 35–45 ms), ortomosaico drone de Alcântara (`38.094×28.614`, 142 MB, Z15 em 178 ms e Z22 em 114 ms, preview em 31 ms), teste sintético 16-bit 4 bandas com nodata transparente e `tsc -b && vite build` sem erros. |
 | 2026-11-26 | **Etapa D1 (`v0.1.5`)** | Configuração do Alembic (`0001_initial_schema`) com suporte a GeoAlchemy2, migração de `file_size_bytes` para `BigInteger`, timestamps UTC timezone-aware, extração de `dtype`/`nodata_value`/`is_cog`/`resolution_meters_approx`, suporte a `acquisition_date` no upload/PATCH, CRUD completo (`PATCH`/`DELETE`) com limpeza física de arquivos em `./storage`, padronização do `.gitignore`/`.env.example` e modularização completa do frontend React/TypeScript (`services/api.ts` + `components/`). | `backend/alembic/`, `backend/app/models/models.py`, `backend/app/services/raster_service.py`, `backend/app/api/routes.py`, `frontend/src/services/api.ts`, `frontend/src/components/*`, `frontend/src/App.tsx` | `alembic upgrade head` validado do zero e sobre banco existente; `tsc -b && vite build` sem erros; teste E2E automatizado de CRUD completo e remoção de arquivos órfãos em `/app/storage`. |

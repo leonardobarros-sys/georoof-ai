@@ -5,6 +5,7 @@ import type {
   ImageAsset,
   ImageUpdatePayload,
   TileJSON,
+  ProcessingJob,
 } from '../types'
 
 const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
@@ -149,14 +150,59 @@ export async function fetchTileJson(imageId: string): Promise<TileJSON> {
   return (await response.json()) as TileJSON
 }
 
+export async function fetchJobs(params?: {
+  projectId?: string
+  imageId?: string
+  status?: string
+  limit?: number
+}): Promise<ProcessingJob[]> {
+  const search = new URLSearchParams()
+  if (params?.projectId) search.set('project_id', params.projectId)
+  if (params?.imageId) search.set('image_id', params.imageId)
+  if (params?.status) search.set('status', params.status)
+  if (params?.limit) search.set('limit', String(params.limit))
+  const qs = search.toString()
+  const response = await fetch(`${API_URL}/jobs${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível carregar a fila de jobs.'))
+  }
+  return (await response.json()) as ProcessingJob[]
+}
+
+export async function cancelJob(jobId: string): Promise<ProcessingJob> {
+  const response = await fetch(`${API_URL}/jobs/${jobId}/cancel`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível cancelar o job.'))
+  }
+  return (await response.json()) as ProcessingJob
+}
+
+export async function triggerPrepareCog(imageId: string): Promise<ProcessingJob> {
+  const response = await fetch(`${API_URL}/images/${imageId}/prepare-cog`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Não foi possível enfileirar o preparo COG.'))
+  }
+  return (await response.json()) as ProcessingJob
+}
+
 export function getImageDownloadUrl(imageId: string): string {
   return `${API_URL}/images/${imageId}/download`
 }
 
-export function getImagePreviewUrl(imageId: string, trimCollar = true): string {
-  return `${API_URL}/images/${imageId}/preview.png?trim_collar=${trimCollar ? 'true' : 'false'}`
+export function getImagePreviewUrl(imageId: string, trimCollar = true, refreshKey = 0): string {
+  const suffix = refreshKey > 0 ? `&v=${refreshKey}` : ''
+  return `${API_URL}/images/${imageId}/preview.png?trim_collar=${trimCollar ? 'true' : 'false'}${suffix}`
 }
 
-export function getImageTileUrlTemplate(imageId: string, trimCollar = true): string {
-  return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png?trim_collar=${trimCollar ? 'true' : 'false'}`
+export function getImageTileUrlTemplate(
+  imageId: string,
+  trimCollar = true,
+  refreshKey = 0
+): string {
+  const suffix = refreshKey > 0 ? `&v=${refreshKey}` : ''
+  return `${API_URL}/images/${imageId}/tiles/{z}/{x}/{y}.png?trim_collar=${trimCollar ? 'true' : 'false'}${suffix}`
 }
