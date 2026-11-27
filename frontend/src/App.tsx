@@ -85,11 +85,21 @@ export default function App() {
 
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set())
   const selectedImageIdRef = useRef<string | undefined>(undefined)
+  const selectedAoiIdRef = useRef<string | null>(null)
+  const includeRejectedRef = useRef<boolean>(false)
   const getEditedGeometryRef = useRef<(() => FootprintPolygon | null) | null>(null)
 
   useEffect(() => {
     selectedImageIdRef.current = selectedImage?.id
   }, [selectedImage])
+
+  useEffect(() => {
+    selectedAoiIdRef.current = selectedAoiId
+  }, [selectedAoiId])
+
+  useEffect(() => {
+    includeRejectedRef.current = includeRejectedAnalytics
+  }, [includeRejectedAnalytics])
 
   const currentProject = projects.find(p => p.id === selectedProject)
   const totalSize = useMemo(
@@ -266,8 +276,9 @@ export default function App() {
               | null
             const summaryRunId = typeof summary?.run_id === 'string' ? summary.run_id : undefined
             const resolvedRunId = await loadDetectionsForImage(currentImgId, summaryRunId)
-            await loadRoofsForRun(resolvedRunId, selectedAoiId)
-            void refreshAnalytics(projectId, resolvedRunId, selectedAoiId, includeRejectedAnalytics)
+            const activeAoiId = selectedAoiIdRef.current
+            await loadRoofsForRun(resolvedRunId, activeAoiId)
+            void refreshAnalytics(projectId, resolvedRunId, activeAoiId, includeRejectedRef.current)
             if (summary && typeof summary.total_roofs === 'number') {
               setMessage(
                 `Detecção de telhados concluída: ${summary.total_roofs} telhado(s) identificado(s).`
@@ -279,7 +290,7 @@ export default function App() {
         }
       }
     },
-    [loadImagesList, loadDetectionsForImage, loadRoofsForRun, refreshAnalytics, selectedAoiId, includeRejectedAnalytics]
+    [loadImagesList, loadDetectionsForImage, loadRoofsForRun, refreshAnalytics]
   )
 
   useEffect(() => {
