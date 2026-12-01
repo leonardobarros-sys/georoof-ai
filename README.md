@@ -72,6 +72,7 @@ A pilha local sobe **5 containers**:
 
 ### Modo rápido (sem precisar abrir terminal)
 - **Windows:** dê um clique duplo em [`GeoRoof-Controle.bat`](./GeoRoof-Controle.bat) (você também pode criar um atalho dele na Área de Trabalho). O menu permite iniciar, parar, reiniciar, reconstruir após `git pull`, ver status/logs e abrir o navegador automaticamente.
+- Ao iniciar ou reconstruir, o controle aguarda o frontend e a API responderem (até 180 segundos) antes de abrir o navegador; se houver falha, exibe o status e os logs recentes dos containers.
 - **Linux / macOS:** na primeira vez, dê permissão de execução com `chmod +x georoof.sh` e depois execute `./georoof.sh` (ou `./georoof.sh start`, `./georoof.sh stop`, `./georoof.sh build`).
 
 ### Via terminal (Docker Compose)

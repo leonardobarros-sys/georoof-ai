@@ -64,6 +64,31 @@ if not exist ".env" (
 )
 exit /b 0
 
+:WAIT_FOR_APP
+set "WAITED_SECONDS=0"
+echo [INFO] Aguardando o frontend e a API ficarem prontos (limite: 180 segundos)...
+
+:WAIT_FOR_APP_LOOP
+powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { $frontend = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5173' -TimeoutSec 5; $api = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:8000/api/health' -TimeoutSec 5; if ($frontend.StatusCode -eq 200 -and $api.StatusCode -eq 200) { exit 0 }; exit 1 } catch { exit 1 }" >nul 2>&1
+if not errorlevel 1 (
+    echo [OK] Frontend e API estao respondendo.
+    exit /b 0
+)
+if !WAITED_SECONDS! GEQ 180 (
+    echo [ERRO] Frontend e/ou API nao responderam dentro do tempo limite.
+    exit /b 1
+)
+timeout /t 5 /nobreak >nul
+set /a WAITED_SECONDS+=5
+goto :WAIT_FOR_APP_LOOP
+
+:REPORT_STARTUP_FAILURE
+echo.
+echo [ERRO] Nao foi possivel iniciar ou validar o GeoRoof AI. Status e logs recentes:
+docker compose ps
+docker compose logs --tail=50
+exit /b 0
+
 :SHOW_QUICK_STATUS
 docker info >nul 2>&1
 if errorlevel 1 (
@@ -89,13 +114,16 @@ call :CHECK_DOCKER || (pause & goto :MENU)
 echo [INFO] Iniciando servicos do GeoRoof AI...
 docker compose up -d
 if errorlevel 1 (
-    echo.
-    echo [ERRO] Falha ao iniciar os containers. Verifique as mensagens acima.
+    call :REPORT_STARTUP_FAILURE
     pause
     goto :MENU
 )
-echo [INFO] Aguardando a API ficar pronta...
-timeout /t 4 >nul
+call :WAIT_FOR_APP
+if errorlevel 1 (
+    call :REPORT_STARTUP_FAILURE
+    pause
+    goto :MENU
+)
 echo [OK] GeoRoof AI iniciado! Abrindo http://localhost:5173 ...
 start "" "http://localhost:5173"
 echo.
@@ -121,7 +149,11 @@ echo.
 call :CHECK_DOCKER || (pause & goto :MENU)
 echo [INFO] Reiniciando servicos do GeoRoof AI...
 docker compose restart
-echo [OK] Servicos reiniciados.
+if errorlevel 1 (
+    echo [ERRO] Falha ao reiniciar os servicos.
+) else (
+    echo [OK] Servicos reiniciados.
+)
 echo.
 pause
 goto :MENU
@@ -132,10 +164,15 @@ call :CHECK_DOCKER || (pause & goto :MENU)
 echo [INFO] Reconstruindo imagens Docker e iniciando o GeoRoof AI...
 docker compose up -d --build
 if errorlevel 1 (
-    echo [ERRO] Falha durante o build.
+    call :REPORT_STARTUP_FAILURE
 ) else (
-    echo [OK] Build concluido e projeto iniciado em http://localhost:5173
-    start "" "http://localhost:5173"
+    call :WAIT_FOR_APP
+    if errorlevel 1 (
+        call :REPORT_STARTUP_FAILURE
+    ) else (
+        echo [OK] Build concluido e projeto iniciado em http://localhost:5173
+        start "" "http://localhost:5173"
+    )
 )
 echo.
 pause
@@ -164,7 +201,15 @@ goto :MENU
 :CLI_START
 call :CHECK_DOCKER || exit /b 1
 docker compose up -d
-exit /b %errorlevel%
+if errorlevel 1 goto :CLI_START_FAILED
+call :WAIT_FOR_APP
+if errorlevel 1 goto :CLI_START_FAILED
+echo [OK] GeoRoof AI disponivel em http://localhost:5173 (API: http://localhost:8000)
+exit /b 0
+
+:CLI_START_FAILED
+call :REPORT_STARTUP_FAILURE
+exit /b 1
 
 :CLI_STOP
 call :CHECK_DOCKER || exit /b 1
@@ -179,7 +224,15 @@ exit /b %errorlevel%
 :CLI_BUILD
 call :CHECK_DOCKER || exit /b 1
 docker compose up -d --build
-exit /b %errorlevel%
+if errorlevel 1 goto :CLI_BUILD_FAILED
+call :WAIT_FOR_APP
+if errorlevel 1 goto :CLI_BUILD_FAILED
+echo [OK] Build concluido. GeoRoof AI disponivel em http://localhost:5173
+exit /b 0
+
+:CLI_BUILD_FAILED
+call :REPORT_STARTUP_FAILURE
+exit /b 1
 
 :CLI_STATUS
 call :CHECK_DOCKER || exit /b 1
