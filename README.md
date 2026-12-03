@@ -79,6 +79,16 @@ georoof-ai/
 ├── docker-compose.yml
 └── .env.example
 ```
+## Cálculo de Área Construída, AOIs, Dashboard e Exportações (Etapa D5)
+Precisão métrica no PostGIS: cálculo de area_m2e perimeter_mutilização da projeção métrica (SRID UTM) da imagem quando compatível com a área de uso, com fallback elipsoidal WGS84 ( ST_Area(geometry::geography)).
+Áreas de interesse ( aois): tabela PostGIS ( MULTIPOLYGON SRID 4326com índice GIST) para bairros, quadras, lotes ou setores censitários — criação por desenho no mapa ou importação de GeoJSON ( .geojson/ .json) e GeoPackage ( .gpkg, com reprojeção automática via GDAL).
+Aba "Análises e Área Construída": cartões de KPI (total de edificações, área total em m² e hectares, área média/mediana/mínima/máxima, % taxa de ocupação na AOI via ST_Intersection/ ST_Union), gráficos de distribuição por faixas de tamanho ( <50, 50–100, 100–200, 200–500, >500 m²), status de curadaria e construções por projeto.
+Exportações prontas para SIG, Excel e gestão:
+GeoJSON ( .geojson)
+GeoPackage ( .gpkgcom camadas telhadose aoi, pronto para QGIS)
+Shapefile ( .zipcom .shp, .shx, .dbf, .prj, .cpg)
+CSV (UTF-8 BOM compatível com Microsoft Excel)
+Relatório Executivo PDF ( reportlab) com KPIs, metadados de imagem/modelo, gráficos de distribuição, resumo por AOI e Top 15 maiores edificações.
 
 ## Observações técnicas
 - O upload aceita GeoTIFF georreferenciado com CRS definido. TIFF comum, JPEG ou PNG ainda não são aceitos como fonte geoespacial.
