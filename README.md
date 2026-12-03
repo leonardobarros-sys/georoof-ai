@@ -1,12 +1,12 @@
-# GeoRoof AI (`v0.5.0`)
+# GeoRoof AI (`v0.5.1`)
 
-Plataforma geoespacial *full-stack* para ingestão de imagens aéreas/drone (GeoTIFF), visualização cartográfica em alta resolução (COG + tiles XYZ), detecção automática de telhados com Inteligência Artificial, edição vetorial interativa, análise de área construída por Áreas de Interesse (AOIs) e exportação para softwares SIG e relatórios executivos.
+Plataforma geoespacial *full-stack* para ingestão de imagens aéreas/drone (GeoTIFF), visualização cartográfica em alta resolução (COG + tiles XYZ), detecção automática de telhados com Inteligência Artificial, edição vetorial interativa, análise de área construída por Áreas de Interesse (AOIs), ciclo contínuo de *fine-tuning* (*Active Learning*) e exportação para softwares SIG e relatórios executivos.
 
 > **Progresso oficial do projeto:** consulte o [ROADMAP.md](./ROADMAP.md) (Etapas **D1 a D5 concluídas** na branch `develop`).
 
 ---
 
-## Principais Funcionalidades (`v0.5.0`)
+## Principais Funcionalidades (`v0.5.1`)
 
 ### 1. Gestão de Projetos e Ingestão de GeoTIFF (Etapa D1)
 - Cadastro, edição e exclusão (`CRUD`) de projetos territoriais (município, UF e descrição).
@@ -25,12 +25,14 @@ Plataforma geoespacial *full-stack* para ingestão de imagens aéreas/drone (Geo
 - Rastreamento persistente em `processing_jobs` com progresso (`0–100%`), cancelamento, retries, timeouts configuráveis e recuperação automática de jobs órfãos.
 - Painel **Fila de Processamento** no frontend com atualização controlada por polling.
 
-### 4. Detecção de Telhados com IA e Edição Vetorial (Etapa D4)
-- **Motor Semântico Brasileiro em ONNX (`v0.4.3`, padrão em `DETECTOR_ENGINE=auto`):** modelo `U-Net++ (ResNet34)` treinado em imagens aéreas brasileiras (`BSB-Aerial-Dataset`), executado em CPU via `onnxruntime` com **fusão suave por janela 2D de Hann** (zero cortes de borda entre tiles) e supressão de vegetação ExG por pixel.
+### 4. Detecção de Telhados com IA, Otimização CPU e Edição Vetorial (Etapa D4)
+- **Motor Semântico Brasileiro de 2 Canais em ONNX (padrão em `DETECTOR_ENGINE=auto`):** modelo `U-Net++ (ResNet34)` com saída dupla (`Canal 0 = interior erodido` e `Canal 1 = borda/contato` para separação de casas geminadas), treinado no `BSB-Aerial-Dataset` e refinado via *fine-tuning* com recortes do PostGIS (*Hard Negative Mining* para redução de falsos positivos em sombras).
+  - **Métricas atuais (conjunto de teste brasileiro):** `Test IoU = 0.8304` | `F1 = 0.9073` | `Precisão = 0.9221` | `Recall = 0.8930`.
+  - **Otimizações de inferência em CPU:** execução via `onnxruntime` com **TTA em lote (`batch=4`)**, pós-processamento e fusão de canais acelerados com **Numba (`@njit` paralelo)**, fusão suave por janela 2D de Hann (zero cortes de borda entre tiles) e supressão de vegetação ExG por pixel.
 - **Fallback / Perfis alternativos:** `YOLOv8-Seg` (`yolov8s` / `yolov8m`) + refinamento opcional com `MobileSAM`, filtro anti-vegetação RGB (**ExG**) e regularização ortogonal (**90°**).
 - **Pré-validação de GSD:** bloqueia imagens de resolução muito grossa (`> 1,0 m/px`, ex.: Sentinel-2) salvo override explícito.
 - **Perfis de análise** (**Rápido**, **Balanceado**, **Alta Precisão**) e ferramenta de **recorte de área (AOI)** por retângulo ou polígono livre para executar a IA apenas em uma quadra/região.
-- **Revisão e edição vetorial no mapa (`Leaflet-Geoman`):** aprovar, rejeitar, excluir, desenhar telhados manualmente e arrastar vértices com recálculo imediato de área e perímetro no PostGIS.
+- **Revisão, edição vetorial e *Active Learning* (`Leaflet-Geoman`):** aprovar, rejeitar, excluir, desenhar telhados manualmente e arrastar vértices com recálculo imediato de área e perímetro no PostGIS. Polígonos revisados (`approved`/`edited`) e descartados (`rejected`) podem ser exportados diretamente para novas rodadas de *fine-tuning*.
 
 ### 5. Cálculo de Área Construída, AOIs, Dashboard e Exportações (Etapa D5)
 - **Precisão métrica no PostGIS:** cálculo de `area_m2` e `perimeter_m` utilizando a projeção métrica (SRID UTM) da imagem quando compatível com a área de uso, com fallback elipsoidal WGS84 (`ST_Area(geometry::geography)`).
@@ -54,7 +56,7 @@ A pilha local sobe **5 containers**:
 | `db` | `georoof-db` | PostgreSQL 16 + PostGIS 3.4 | interna (`5432`) |
 | `redis` | `georoof-redis` | Redis 7 (broker/backend Celery) | interna (`6379`) |
 | `backend` | `georoof-api` | FastAPI + SQLAlchemy + Alembic + GDAL + ReportLab | `8000` |
-| `worker` | `georoof-worker` | Celery 5.4 + ONNX Runtime + PyTorch/Ultralytics + Rasterio | — |
+| `worker` | `georoof-worker` | Celery 5.4 + ONNX Runtime + Numba + PyTorch/Ultralytics + Rasterio | — |
 | `frontend` | `georoof-web` | React 18 + TypeScript + Vite 6 + Leaflet + Geoman | `5173` |
 
 ---
@@ -64,7 +66,7 @@ A pilha local sobe **5 containers**:
 - **Docker Desktop** (Windows/macOS) ou **Docker Engine + Docker Compose v2** (Linux) em execução.
 - **Git + Git LFS** (já incluso no Git for Windows) para baixar os GeoTIFFs de exemplo em `samples/`.
 - Arquivo **GeoTIFF georreferenciado** (`.tif` / `.tiff`) com CRS definido (para detecção de telhados, recomenda-se ortomosaico aéreo/drone com `GSD <= 0,30 m/px`).
-- *(Opcional — treinamento GPU)* NVIDIA GPU + NVIDIA Container Toolkit para executar o pipeline em [`training/`](./training/README.md).
+- *(Opcional — treinamento / fine-tuning)* GPU NVIDIA local (com NVIDIA Container Toolkit) ou **Google Colab (GPU Tesla T4)** para executar o pipeline em [`training/`](./training/README.md).
 
 ---
 
@@ -92,7 +94,12 @@ A pilha local sobe **5 containers**:
 
 > **Imagens GeoTIFF de exemplo (`samples/`):** o repositório inclui 3 GeoTIFFs prontos para teste (Alcântara, Canadá e Santa Luzia do Tide) em [`samples/`](./samples/README.md) via **Git LFS**. Após clonar, rode `git lfs install && git lfs pull` caso os arquivos ainda estejam como ponteiros LFS.
 
-> **Nota sobre modelos de IA:** se você tiver o modelo semântico brasileiro treinado (`georoof-semantic-v1.onnx`), coloque-o em `./storage/models/georoof-semantic-v1.onnx` — com `DETECTOR_ENGINE=auto` ele é carregado automaticamente. Caso não exista, o worker faz fallback automático para o modelo `YOLOv8-Seg`. Consulte [`training/README.md`](./training/README.md) para treinar ou fazer *fine-tuning* em GPU.
+> **Nota sobre modelos de IA (ONNX):** para ativar o motor semântico brasileiro em `./storage/models/`, coloque **todos os arquivos exportados juntos** na mesma pasta:
+> - `georoof-semantic-v1.onnx` (grafo do modelo)
+> - `georoof-semantic-v1.onnx.data` (pesos externos gerados pelo exportador PyTorch/ONNX)
+> - `georoof-semantic-v1.json` (metadados, normalização e métricas)
+>
+> Com `DETECTOR_ENGINE=auto`, o worker carrega o modelo automaticamente após `docker compose restart worker`. Caso não exista, o sistema faz fallback automático para o `YOLOv8-Seg`.
 
 Para encerrar os containers:
 ```bash
@@ -106,17 +113,18 @@ docker compose down -v
 
 ---
 
-## Fluxo de Uso
+## Fluxo de Uso e Melhoria Contínua (*Active Learning*)
 
 1. **Criar projeto e importar GeoTIFF:** na aba **Imagens e projetos**, crie um projeto, selecione a data de aquisição (opcional) e envie um arquivo `.tif`/`.tiff`. O worker preparará automaticamente o COG e as pirâmides XYZ em segundo plano.
 2. **Explorar o mapa:** ajuste opacidade, mapa base, rótulos de ruas e remoção de fundo branco/preto (*Sem fundo*).
 3. **Detectar telhados:** clique em **Detectar telhados** (na imagem inteira ou após recortar uma região com **Recortar área / Polígono AOI**), escolha o perfil (**Rápido**, **Balanceado** ou **Alta Precisão**) e acompanhe o progresso na fila.
 4. **Revisar e editar vetores:** clique sobre qualquer telhado no mapa para aprovar, rejeitar, excluir ou arrastar vértices; use **Desenhar telhado** para cadastrar construções manualmente.
 5. **Analisar áreas e exportar:** abra a aba **Análises e Área Construída**, salve AOIs desenhadas no mapa ou importe arquivos `.geojson`/`.gpkg`, filtre os KPIs e a **Taxa de Ocupação (%)** por AOI e baixe os resultados em **GeoJSON**, **GeoPackage**, **Shapefile**, **CSV** ou **PDF**.
+6. *(Opcional)* **Refinar a IA com suas correções:** exporte os polígonos aprovados, editados e rejeitados do PostGIS via `training/export_postgis_dataset.py` e execute uma rodada curta de *fine-tuning* (`train_semantic.py --resume ...`) no Google Colab ou GPU local para adaptar o modelo ao padrão de telhados e iluminação da sua região.
 
 ---
 
-## Principais Endpoints da API (`v0.5.0`)
+## Principais Endpoints da API (`v0.5.1`)
 
 ### Saúde e Projetos
 - `GET /api/health` — status de API, PostgreSQL e Redis
@@ -169,7 +177,7 @@ georoof-ai/
 │       ├── models/              # Modelos ORM + PostGIS (Project, ImageAsset, ProcessingJob, DetectionRun, RoofPolygon, AreaOfInterest)
 │       ├── schemas/             # Contratos Pydantic v2
 │       ├── services/
-│       │   ├── detection/       # Motores de IA (Semantic ONNX, YOLO/MobileSAM, perfis, pipeline)
+│       │   ├── detection/       # Motores de IA (Semantic ONNX 2-canais + Numba, YOLO/MobileSAM, perfis, pipeline)
 │       │   ├── raster_service.py
 │       │   ├── tile_service.py
 │       │   ├── analytics_service.py
@@ -181,9 +189,9 @@ georoof-ai/
 │       ├── services/            # Cliente HTTP tipado (api.ts)
 │       ├── types.ts
 │       └── App.tsx
-├── training/                    # Pipeline isolado de treinamento GPU (PyTorch CUDA -> ONNX)
+├── training/                    # Pipeline de treinamento e fine-tuning (Colab/CUDA -> ONNX + export PostGIS)
 ├── database/                    # init.sql (extensões postgis e pgcrypto)
-├── storage/                     # GeoTIFFs originais, derivados COG e modelos (gitignored)
+├── storage/                     # GeoTIFFs originais, derivados COG e modelos ONNX (gitignored)
 ├── docker-compose.yml
 ├── .env.example
 └── ROADMAP.md
