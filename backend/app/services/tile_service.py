@@ -57,7 +57,7 @@ def get_preview_path(image_id: str, trim_collar: bool = True) -> Path:
 
 
 def _select_rgb_bands(src: rasterio.DatasetReader) -> tuple[list[int], int | None]:
-    """Select up to 3 RGB bands and optional alpha band index (1-based)."""
+    """Selecionar até 3 bandas RGB e o índice da banda alfa opcional (1-based)."""
     colorinterp = list(src.colorinterp)
     alpha_band = None
     for idx, ci in enumerate(colorinterp, start=1):
@@ -89,7 +89,7 @@ def _select_rgb_bands(src: rasterio.DatasetReader) -> tuple[list[int], int | Non
 
 
 def _is_ready_visual_cog(src: rasterio.DatasetReader) -> bool:
-    """Return True if the source file is already an 8-bit RGB/RGBA COG with overviews."""
+    """Retornar True se o arquivo de origem já for um COG RGB/RGBA de 8 bits com overviews."""
     if src.count not in (3, 4):
         return False
     if not src.dtypes or src.dtypes[0] != "uint8":
@@ -106,7 +106,7 @@ def _is_ready_visual_cog(src: rasterio.DatasetReader) -> bool:
 
 
 def _compute_band_stretch(src: rasterio.DatasetReader, band_idx: int) -> tuple[float, float]:
-    """Compute robust 2%-98% stretch limits using a decimated low-RAM sample."""
+    """Calcular limites robustos de contraste de 2%-98% usando uma amostra decimada de baixo consumo de RAM."""
     scale = max(src.width, src.height) / 1024.0
     if scale > 1.0:
         out_h = max(1, int(round(src.height / scale)))
@@ -134,8 +134,8 @@ def _compute_band_stretch(src: rasterio.DatasetReader, band_idx: int) -> tuple[f
 
 def ensure_visual_raster(image_id: str, source_path: Path) -> Path:
     """
-    Ensure an optimized 8-bit RGB/RGBA Cloud Optimized GeoTIFF with overviews is available
-    for fast XYZ tiling and previews, without modifying the original GeoTIFF.
+   Garantir que um Cloud Optimized GeoTIFF RGB/RGBA de 8 bits otimizado com overviews esteja disponível
+    para geração rápida de tiles XYZ e pré-visualizações, sem modificar o GeoTIFF original.
     """
     if not source_path.exists():
         raise FileNotFoundError(f"Arquivo raster não encontrado: {source_path}")
@@ -214,7 +214,7 @@ def ensure_visual_raster(image_id: str, source_path: Path) -> Path:
 
 
 def _detect_collar_color(rgb: np.ndarray) -> str:
-    """Detect uniform near-white or near-black exterior collar along image perimeter."""
+    """Detectar colar exterior uniforme quase branco ou quase preto ao longo do perímetro da imagem."""
     _, h, w = rgb.shape
     if h < 8 or w < 8:
         return "none"
@@ -241,11 +241,11 @@ def _detect_collar_color(rgb: np.ndarray) -> str:
 
 def _build_collar_trimap(rgb: np.ndarray, collar_color: str) -> np.ndarray:
     """
-    Build a 3-zone uint8 trimap using border-connected flood-fill so interior white/black
-    features (such as white roofs) are never erased:
-      0   = exterior collar (always transparent)
-      128 = thin transition band along the collar edge (refined per-pixel at native zoom)
-      255 = guaranteed interior (always opaque)
+    Construir um trimapa de 3 zonas usando preenchimento de borda conectada para que recursos internos brancos/preto
+    (tais como telhados brancos) nunca sejam apagados:
+      0   = colar exterior (sempre transparente)
+      128 = faixa de transição fina ao longo da borda (refinada por pixel no zoom nativo)
+      255 = interior garantido (sempre opaco)
     """
     _, h, w = rgb.shape
     if collar_color == "white":
@@ -253,8 +253,8 @@ def _build_collar_trimap(rgb: np.ndarray, collar_color: str) -> np.ndarray:
     else:
         candidate = np.all(rgb <= BLACK_COLLAR_THRESHOLD, axis=0)
 
-    # Mark candidate pixels as (200,200,200) and non-candidate pixels as (255,255,255) in RGB mode
-    # (Pillow's ImageDraw.floodfill requires RGB/RGBA tuples rather than 1-channel L mode).
+    # Marcar pixels candidatos como (200,200,200) e pixels não candidatos como (255,255,255) no modo RGB
+    # (O método ImageDraw.floodfill do Pillow exige tuplas RGB/RGBA em vez do modo L de 1 canal).
     val = np.where(candidate, 200, 255).astype(np.uint8)
     canvas = Image.fromarray(np.dstack([val, val, val]), mode="RGB")
     px = canvas.load()
@@ -273,10 +273,10 @@ def _build_collar_trimap(rgb: np.ndarray, collar_color: str) -> np.ndarray:
             ImageDraw.floodfill(canvas, (w - 1, y), fill)
 
     flooded = np.array(canvas, dtype=np.uint8)[:, :, 0]
-    # 0 = exterior collar connected to border; 255 = interior (including interior white roofs)
+    # 0 = colar exterior conectado à borda; 255 = interior (incluindo telhados brancos internos)
     binary_valid = np.where(flooded == 1, 0, 255).astype(np.uint8)
 
-    # Create a ~5px morphological transition band around the exact boundary for high-zoom refinement
+    # Crie uma faixa de transição morfológica de aproximadamente 5 px ao redor do limite exato, para fins de refinamento em níveis de zoom elevados.
     pil_valid = Image.fromarray(binary_valid, mode="L")
     eroded = np.array(pil_valid.filter(ImageFilter.MinFilter(7)), dtype=np.uint8)
     dilated = np.array(pil_valid.filter(ImageFilter.MaxFilter(7)), dtype=np.uint8)
@@ -289,8 +289,8 @@ def _build_collar_trimap(rgb: np.ndarray, collar_color: str) -> np.ndarray:
 
 def ensure_collar_mask(image_id: str, raster_path: Path) -> tuple[Path | None, str]:
     """
-    Detect and cache a lightweight 3-zone collar trimap GeoTIFF (~40 KB) when an RGB raster
-    has an unmasked white/black rectangular collar (common in drone YCbCr JPEG orthomosaics).
+   Detectar e armazenar em cache um GeoTIFF de "trimap" de borda (collar trimap) de 3 zonas e tamanho reduzido (~40 KB) 
+   quando um raster RGB apresentar uma borda retangular branca/preta não mascarada (comum em ortomosaicos JPEG YCbCr obtidos por drones).
     """
     cached = _collar_cache.get(image_id)
     if cached is not None:
@@ -379,7 +379,7 @@ def ensure_collar_mask(image_id: str, raster_path: Path) -> tuple[Path | None, s
 def _apply_trimap_to_alpha(
     rgb_u8: np.ndarray, alpha: np.ndarray, trimap: np.ndarray, collar_color: str
 ) -> np.ndarray:
-    """Apply 3-zone trimap to alpha channel with pixel-exact edge refinement."""
+    """Aplique um trimapa de 3 zonas ao canal alfa, com refinamento de bordas com precisão de pixel."""
     out_alpha = alpha.copy()
     out_alpha[trimap == 0] = 0
 
@@ -549,7 +549,7 @@ def render_xyz_tile(
     y: int,
     trim_collar: bool = True,
 ) -> bytes | None:
-    """Render a 256x256 RGBA PNG XYZ tile in EPSG:3857, or return None if outside/empty."""
+    """Gere um tile PNG RGBA de 256x256 no sistema XYZ e projeção EPSG:3857, ou retorne None caso esteja fora dos limites ou vazio."""
     if z < 0 or z > 24:
         return None
     max_tile = 1 << z
@@ -595,7 +595,7 @@ def render_xyz_tile(
                     nodata=0,
                 ) as mvrt:
                     trimap = mvrt.read(1)
-            # Fast-skip tiles that lie completely in the exterior white/black collar!
+            # Blocos de salto rápido que se encontram inteiramente na borda externa branca/preta!
             if not np.any(trimap):
                 return None
 

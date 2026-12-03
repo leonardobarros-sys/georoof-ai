@@ -229,7 +229,7 @@ def build_csv_export(
     writer.writeheader()
     for rec in records:
         writer.writerow(rec)
-    # UTF-8 BOM ensures Microsoft Excel opens accented names cleanly
+    # UTF-8 BOM garante que o Microsoft Excel abra nomes acentuados corretamente
     raw = ("\ufeff" + buf.getvalue()).encode("utf-8")
     filename = f"{_make_base_filename(image, run, aoi)}.csv"
     return raw, filename, "text/csv; charset=utf-8"
@@ -349,7 +349,7 @@ def build_shapefile_zip_export(
     min_confidence: float | None = None,
 ) -> tuple[bytes, str, str]:
     records = query_export_roofs(db, run, image, aoi, include_rejected, min_confidence)
-    # Shapefile DBF column names are limited to 10 ASCII characters
+    # Os nomes das colunas DBF de Shapefile são limitados a 10 caracteres ASCII
     features = [
         {
             "type": "Feature",
@@ -445,7 +445,7 @@ def _build_distribution_chart(buckets: list[dict]) -> Drawing:
                 fillColor=colors.HexColor("#243942"),
             )
         )
-        # Background track
+        # Acompanhameto de segundo plano 
         drawing.add(
             Rect(
                 bar_x,
@@ -579,7 +579,7 @@ def build_pdf_report(
     now_str = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
     loc_label = " / ".join(p for p in [project.municipality, project.state] if p) or "Localidade não informada"
 
-    # Header banner
+    # banner do cabeçalho
     header_tbl = Table(
         [
             [
@@ -609,7 +609,7 @@ def build_pdf_report(
     story.append(header_tbl)
     story.append(Spacer(1, 5 * mm))
 
-    # KPI cards row
+    # linha de cards KPI
     occ_title = "TAXA DE OCUPAÇÃO (AOI)" if aoi else "ÁREA MEDIANA / MÁXIMA"
     occ_val = (
         f"{_fmt_br(summary['occupation_rate_pct'] or 0.0, 2)}%"
@@ -665,7 +665,7 @@ def build_pdf_report(
     story.append(kpi_tbl)
     story.append(Spacer(1, 4 * mm))
 
-    # Image & Detection metadata
+    # Imagem & Detecção metadata
     story.append(Paragraph("1. Metadados da Imagem e Execução de IA", section_style))
     acq_str = image.acquisition_date.strftime("%d/%m/%Y") if image.acquisition_date else "Não informada"
     gsd_str = f"{image.resolution_meters_approx:.3f} m/px" if image.resolution_meters_approx else "N/D"
@@ -705,12 +705,12 @@ def build_pdf_report(
     )
     story.append(meta_tbl)
 
-    # Distribution chart
+    # Gráfico de distribuição
     story.append(Paragraph("2. Distribuição de Edificações por Faixa de Área", section_style))
     story.append(_build_distribution_chart(summary["area_distribution"]))
     story.append(Spacer(1, 2 * mm))
 
-    # AOI breakdown table (if any AOIs in project)
+    # Tabela de detalhamento de AOI (se houver AOIs no projeto)
     if summary["aoi_breakdown"]:
         story.append(Paragraph("3. Resumo por Área de Interesse (AOI)", section_style))
         aoi_table_data = [
