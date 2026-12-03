@@ -1,12 +1,14 @@
+import math
 from pathlib import Path
 import rasterio
 from rasterio.warp import transform_bounds
 from shapely.geometry import box, mapping
-from shapely import wkt
 from geoalchemy2.shape import from_shape
+
 
 class RasterValidationError(ValueError):
     pass
+
 
 def inspect_geotiff(path: Path) -> dict:
     try:
@@ -38,10 +40,37 @@ def inspect_geotiff(path: Path) -> dict:
             footprint_shape = box(west, south, east, north)
             footprint_wkt = from_shape(footprint_shape, srid=4326)
 
-            res_x, res_y = src.res
+            res_x, res_y = abs(float(src.res[0])), abs(float(src.res[1]))
             unit = "graus" if src.crs.is_geographic else "unidade_do_crs"
             if src.crs.is_projected:
-                unit = "metros" if "metre" in str(src.crs.linear_units).lower() or "meter" in str(src.crs.linear_units).lower() else str(src.crs.linear_units)
+                linear_unit = str(src.crs.linear_units).lower()
+                unit = "metros" if ("metre" in linear_unit or "meter" in linear_unit) else str(src.crs.linear_units)
+
+            dtype = str(src.dtypes[0]) if src.dtypes else None
+            raw_nodata = src.nodata
+            nodata_value = (
+                float(raw_nodata)
+                if raw_nodata is not None and math.isfinite(float(raw_nodata))
+                else None
+            )
+
+            structure_tags = src.tags(ns="IMAGE_STRUCTURE") or {}
+            has_overviews = bool(src.count >= 1 and len(src.overviews(1)) > 0)
+            is_cog = bool(
+                structure_tags.get("LAYOUT", "").upper() == "COG"
+                or (src.is_tiled and has_overviews)
+            )
+
+            resolution_meters_approx: float | None = None
+            if unit == "metros":
+                resolution_meters_approx = round((res_x + res_y) / 2.0, 6)
+            elif src.crs.is_projected:
+                try:
+                    _, factor = src.crs.linear_units_factor
+                    if factor and factor > 0:
+                        resolution_meters_approx = round(((res_x + res_y) / 2.0) * float(factor), 6)
+                except Exception:
+                    resolution_meters_approx = None
 
             return {
                 "width": int(src.width),
@@ -49,9 +78,13 @@ def inspect_geotiff(path: Path) -> dict:
                 "band_count": int(src.count),
                 "crs": src.crs.to_string(),
                 "bounds_native": native,
-                "resolution_x": abs(float(res_x)),
-                "resolution_y": abs(float(res_y)),
+                "resolution_x": res_x,
+                "resolution_y": res_y,
                 "resolution_unit": unit,
+                "dtype": dtype,
+                "nodata_value": nodata_value,
+                "is_cog": is_cog,
+                "resolution_meters_approx": resolution_meters_approx,
                 "footprint": footprint_wkt,
                 "footprint_geojson": mapping(footprint_shape),
             }

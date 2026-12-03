@@ -6,3 +6,5 @@ node_modules/
 dist/
 storage/*
 !storage/.gitkeep
+training/data/
+training/runs/

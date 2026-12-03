@@ -16,14 +16,52 @@ services:
       retries: 20
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: georoof-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
     container_name: georoof-api
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://georoof:change_this_password@db:5432/georoof}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       STORAGE_DIR: ${STORAGE_DIR:-/app/storage}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      JOB_SOFT_TIMEOUT_SECONDS: ${JOB_SOFT_TIMEOUT_SECONDS:-600}
+      JOB_HARD_TIMEOUT_SECONDS: ${JOB_HARD_TIMEOUT_SECONDS:-660}
+      JOB_MAX_RETRIES: ${JOB_MAX_RETRIES:-2}
+      JOB_ORPHAN_TIMEOUT_SECONDS: ${JOB_ORPHAN_TIMEOUT_SECONDS:-900}
+      DETECTOR_ENGINE: ${DETECTOR_ENGINE:-auto}
+      DETECTOR_DEVICE: ${DETECTOR_DEVICE:-auto}
+      DETECTOR_CPU_THREADS: ${DETECTOR_CPU_THREADS:-0}
+      DETECTOR_SEMANTIC_MODEL_PATH: ${DETECTOR_SEMANTIC_MODEL_PATH:-/app/storage/models/georoof-semantic-v1.onnx}
+      DETECTOR_MODEL_NAME: ${DETECTOR_MODEL_NAME:-yolov8s-building-seg}
+      DETECTOR_MODEL_VERSION: ${DETECTOR_MODEL_VERSION:-keremberke-v1}
+      DETECTOR_MODEL_URL: ${DETECTOR_MODEL_URL:-https://huggingface.co/keremberke/yolov8s-building-segmentation/resolve/main/best.pt}
+      DETECTOR_MODEL_PATH: ${DETECTOR_MODEL_PATH:-/app/storage/models/yolov8s-building-seg.pt}
+      DETECTOR_MEDIUM_MODEL_NAME: ${DETECTOR_MEDIUM_MODEL_NAME:-yolov8m-building-seg}
+      DETECTOR_MEDIUM_MODEL_VERSION: ${DETECTOR_MEDIUM_MODEL_VERSION:-keremberke-v1}
+      DETECTOR_MEDIUM_MODEL_URL: ${DETECTOR_MEDIUM_MODEL_URL:-https://huggingface.co/keremberke/yolov8m-building-segmentation/resolve/main/best.pt}
+      DETECTOR_MEDIUM_MODEL_PATH: ${DETECTOR_MEDIUM_MODEL_PATH:-/app/storage/models/yolov8m-building-seg.pt}
+      DETECTOR_CUSTOM_MODEL_PATH: ${DETECTOR_CUSTOM_MODEL_PATH:-}
+      DETECTOR_CUSTOM_MODEL_NAME: ${DETECTOR_CUSTOM_MODEL_NAME:-georoof-custom-seg}
+      DETECTOR_CUSTOM_MODEL_VERSION: ${DETECTOR_CUSTOM_MODEL_VERSION:-custom-v1}
+      DETECTOR_SAM_MODEL_PATH: ${DETECTOR_SAM_MODEL_PATH:-/app/storage/models/mobile_sam.pt}
+      DETECTOR_TILE_SIZE: ${DETECTOR_TILE_SIZE:-1024}
+      DETECTOR_TILE_OVERLAP: ${DETECTOR_TILE_OVERLAP:-256}
+      DETECTOR_TARGET_GSD_M: ${DETECTOR_TARGET_GSD_M:-0.20}
+      DETECTOR_MAX_GSD_M: ${DETECTOR_MAX_GSD_M:-1.0}
     volumes:
       - ./storage:/app/storage
     ports:
@@ -31,6 +69,55 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    container_name: georoof-worker
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://georoof:change_this_password@db:5432/georoof}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      STORAGE_DIR: ${STORAGE_DIR:-/app/storage}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+      JOB_SOFT_TIMEOUT_SECONDS: ${JOB_SOFT_TIMEOUT_SECONDS:-600}
+      JOB_HARD_TIMEOUT_SECONDS: ${JOB_HARD_TIMEOUT_SECONDS:-660}
+      JOB_MAX_RETRIES: ${JOB_MAX_RETRIES:-2}
+      JOB_ORPHAN_TIMEOUT_SECONDS: ${JOB_ORPHAN_TIMEOUT_SECONDS:-900}
+      DETECTOR_ENGINE: ${DETECTOR_ENGINE:-auto}
+      DETECTOR_DEVICE: ${DETECTOR_DEVICE:-auto}
+      DETECTOR_CPU_THREADS: ${DETECTOR_CPU_THREADS:-0}
+      DETECTOR_SEMANTIC_MODEL_PATH: ${DETECTOR_SEMANTIC_MODEL_PATH:-/app/storage/models/georoof-semantic-v1.onnx}
+      DETECTOR_MODEL_NAME: ${DETECTOR_MODEL_NAME:-yolov8s-building-seg}
+      DETECTOR_MODEL_VERSION: ${DETECTOR_MODEL_VERSION:-keremberke-v1}
+      DETECTOR_MODEL_URL: ${DETECTOR_MODEL_URL:-https://huggingface.co/keremberke/yolov8s-building-segmentation/resolve/main/best.pt}
+      DETECTOR_MODEL_PATH: ${DETECTOR_MODEL_PATH:-/app/storage/models/yolov8s-building-seg.pt}
+      DETECTOR_MEDIUM_MODEL_NAME: ${DETECTOR_MEDIUM_MODEL_NAME:-yolov8m-building-seg}
+      DETECTOR_MEDIUM_MODEL_VERSION: ${DETECTOR_MEDIUM_MODEL_VERSION:-keremberke-v1}
+      DETECTOR_MEDIUM_MODEL_URL: ${DETECTOR_MEDIUM_MODEL_URL:-https://huggingface.co/keremberke/yolov8m-building-segmentation/resolve/main/best.pt}
+      DETECTOR_MEDIUM_MODEL_PATH: ${DETECTOR_MEDIUM_MODEL_PATH:-/app/storage/models/yolov8m-building-seg.pt}
+      DETECTOR_CUSTOM_MODEL_PATH: ${DETECTOR_CUSTOM_MODEL_PATH:-}
+      DETECTOR_CUSTOM_MODEL_NAME: ${DETECTOR_CUSTOM_MODEL_NAME:-georoof-custom-seg}
+      DETECTOR_CUSTOM_MODEL_VERSION: ${DETECTOR_CUSTOM_MODEL_VERSION:-custom-v1}
+      DETECTOR_SAM_MODEL_PATH: ${DETECTOR_SAM_MODEL_PATH:-/app/storage/models/mobile_sam.pt}
+      DETECTOR_TILE_SIZE: ${DETECTOR_TILE_SIZE:-1024}
+      DETECTOR_TILE_OVERLAP: ${DETECTOR_TILE_OVERLAP:-256}
+      DETECTOR_TARGET_GSD_M: ${DETECTOR_TARGET_GSD_M:-0.20}
+      DETECTOR_MAX_GSD_M: ${DETECTOR_MAX_GSD_M:-1.0}
+    volumes:
+      - ./storage:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
     restart: unless-stopped
 
   frontend:
