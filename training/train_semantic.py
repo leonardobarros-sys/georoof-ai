@@ -1,10 +1,7 @@
 """
-Train a semantic roof/building segmentation model (Option A — GeoRoof AI) on NVIDIA RTX 5060
-(CUDA 12.8 / bfloat16) and automatically export an optimized ONNX model ready for fast CPU
-inference on the Intel Xeon E-2436 production server.
-
-Architecture: U-Net++ (ResNet34 ImageNet backbone) — crisp architectural boundaries,
-rock-solid ONNX opset 17 export, and fast AVX2/VNNI inference on Xeon CPU.
+Treine um modelo de segmentação semântica de telhados/edificações (Opção A — GeoRoof AI) em uma NVIDIA RTX 5060
+(CUDA 12.8 / bfloat16) e exporte automaticamente um modelo ONNX otimizado, pronto para inferência rápida em CPU
+no servidor de produção equipado com um processador Intel Xeon E-2436.
 """
 from __future__ import annotations
 

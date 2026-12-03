@@ -54,7 +54,7 @@ def get_roof_detector(
     engine: str | None = None,
     analysis_profile: str | None = None,
 ) -> RoofDetector:
-    """Return a process-cached RoofDetector instance (prefers trained Semantic ONNX in 'auto' mode)."""
+    """Retorna uma instância de RoofDetector armazenada em cache no processo (prioriza o modelo semântico ONNX treinado, no modo 'auto')."""
     selected = (engine or settings.detector_engine or "auto").strip().lower()
     profile = resolve_analysis_profile(analysis_profile)
     custom_path = (settings.detector_custom_model_path or "").strip()

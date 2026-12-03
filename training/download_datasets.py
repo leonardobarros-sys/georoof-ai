@@ -1,20 +1,20 @@
 """
-Download and prepare the 100% Brazilian BSB-Aerial-Dataset (Universidade de Brasília — CC-BY-4.0)
-for GeoRoof AI Option A (Semantic Roof/Building Segmentation).
+Baixa e prepara o BSB-Aerial-Dataset 100% brasileiro (Universidade de Brasília — CC-BY-4.0)
+para o GeoRoof AI Opção A (Segmentação Semântica de Telhados/Edificações).
 
-Source:
+Fonte:
   https://huggingface.co/datasets/osmarluiz/BSB-Aerial-Dataset
-  - 3,400 high-resolution aerial RGB tiles (512x512 px, 0.24 m/px) from Brasília, Brazil
-  - Splits: train (3,000), val (200), test (200)
-  - Building/Roof categories (COCO Panoptic IDs 10..14):
-      10: Comm. Building
-      11: Comm. Building Block
-      12: Res. Building
-      13: House
-      14: Small Construction
+- 3.400 tiles aéreos RGB de alta resolução (512x512 px, 0,24 m/px) de Brasília, Brasil
+- Divisões (splits): train (3.000), val (200), test (200)
+- Categorias de Edificação/Telhado (IDs COCO Panoptic 10..14):
+      10: Edifício Comercial
+      11: Bloco de Edifícios Comerciais
+      12: Edifício Residencial
+      13: Casa
+      14: Pequena Construção
 
-Output layout under --output-dir (default /workspace/data):
-  train/images/*.jpg  + train/masks/*.png  (0 = background, 255 = roof/building)
+Estrutura de saída em --output-dir (padrão /workspace/data):
+  train/images/*.jpg  + train/masks/*.png  (0 = fundo, 255 = telhado/edificação)
   val/images/*.jpg    + val/masks/*.png
   test/images/*.jpg   + test/masks/*.png
 """
@@ -69,7 +69,7 @@ def download_zip(url: str, target_path: Path) -> Path:
 
 
 def _panoptic_rgb_to_id(rgb: np.ndarray) -> np.ndarray:
-    """Standard COCO Panoptic RGB encoding: id = R + 256*G + 256*256*B."""
+    """Codificação RGB panóptica padrão COCO: id = R + 256*G + 256*256*B."""
     r = rgb[:, :, 0].astype(np.int32)
     g = rgb[:, :, 1].astype(np.int32)
     b = rgb[:, :, 2].astype(np.int32)
@@ -77,7 +77,7 @@ def _panoptic_rgb_to_id(rgb: np.ndarray) -> np.ndarray:
 
 
 def _read_rgb_image(path: Path) -> np.ndarray:
-    """Read 32-bit float TIFF or 8-bit PNG/JPG aerial tile cleanly into HxWx3 uint8 RGB."""
+    """Leia uma imagem RGB de 3 canais de um arquivo (TIFF, PNG, JPG) e retorne como um array numpy HxWx3 uint8."""
     if path.suffix.lower() in {".tif", ".tiff"}:
         with rasterio.open(path) as src:
             arr = src.read()
@@ -111,9 +111,9 @@ def prepare_split_from_panoptic(
     out_dir: Path,
 ) -> tuple[int, float]:
     """
-    Build exact binary building/roof masks from COCO Panoptic JSON + panoptic PNG masks.
-    Using the panoptic JSON guarantees 100% exact category ID mapping (10..14 = buildings/houses)
-    with zero ambiguity.
+    Crie máscaras binárias precisas de edificações/telhados a partir de arquivos JSON e máscaras PNG no formato COCO Panoptic.
+    O uso do arquivo JSON panóptico garante um mapeamento 100% exato dos IDs de categoria (10 a 14 = edificações/casas),
+    sem qualquer ambiguidade.
     """
     ann_path = bsb_root / "annotations" / f"panoptic_{split}.json"
     img_src_dir = bsb_root / f"image_{split}"
@@ -143,7 +143,7 @@ def prepare_split_from_panoptic(
     out_img_dir.mkdir(parents=True, exist_ok=True)
     out_mask_dir.mkdir(parents=True, exist_ok=True)
 
-    # Index available image files by stem (BSB images may be .tif / .tiff / .png / .jpg)
+    # Indexar arquivos de imagem disponíveis pelo nome base (imagens BSB podem ser .tif / .tiff / .png / .jpg).
     img_files_by_stem = {p.stem: p for p in img_src_dir.iterdir() if p.is_file()}
     pan_files_by_stem = {p.stem: p for p in pan_src_dir.iterdir() if p.is_file()}
 
@@ -200,7 +200,7 @@ def prepare_split_from_panoptic(
 
 
 def clean_non_custom_data(out_dir: Path) -> None:
-    """Remove any old foreign tiles from train/val/test while preserving custom/ if present."""
+    """Remova quaisquer blocos (tiles) externos antigos dos conjuntos de treino/validação/teste, preservando os personalizados, caso existam."""
     for split in ("train", "val", "test"):
         split_dir = out_dir / split
         if split_dir.exists():
