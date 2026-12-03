@@ -1,4 +1,4 @@
-# GeoRoof AI — MVP 0.1
+# GeoRoof AI — MVP 0.2
 .
 Primeiro módulo funcional: gestão de projetos e ingestão de imagens GeoTIFF georreferenciadas.
 
